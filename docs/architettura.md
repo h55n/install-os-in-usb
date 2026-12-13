@@ -42,7 +42,7 @@ Sono scelte deliberate: non vanno «ottimizzate» senza una prova su hardware re
 | `cache=none` | Nulla resta nella cache del sistema ospite, dove uno spegnimento improvviso lo perderebbe. |
 | `-cpu max` | Espone il modello di CPU più ricco che l'acceleratore può offrire, comprese le istruzioni richieste da Windows 11. |
 | Rete in modalità utente | Permette all'installatore di scaricare aggiornamenti e pacchetti lingua senza privilegi aggiuntivi per un bridge. |
-| Niente TPM per ora | Windows 11 richiede TPM 2.0 e Secure Boot. Aggiungere `swtpm` significa un'altra dipendenza esterna, quindi è rimandato; la soluzione documentata resta la consueta modifica al registro durante l'installazione. Vedi le issue aperte. |
+| TPM 2.0 opzionale | Windows 11 richiede TPM 2.0 e Secure Boot. Se `swtpm` è installato il backend avvia un TPM emulato nella directory temporanea della singola esecuzione e passa il suo socket a QEMU tramite `-tpmdev emulator` e `-device tpm-tis`. Senza `swtpm` il comando resta invariato e vale ancora la modifica al registro. Secure Boot è un'attività separata. |
 
 ## Gestione dei privilegi
 

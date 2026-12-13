@@ -21,11 +21,13 @@ Design choices, kept here so they survive refactoring:
 
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -54,6 +56,18 @@ FIRMWARE_PAIRS: tuple[tuple[str, str], ...] = (
     ("share/edk2-x86_64-code.fd", "share/edk2-i386-vars.fd"),
 )
 
+# Software TPM emulator, in the order it should be tried.  ``shutil.which``
+# covers PATH-based installations (including Windows ``swtpm.exe``); the
+# explicit Unix paths are a fallback for desktop launchers that start the
+# application with a stripped PATH missing the standard binary directories.
+SWTPM_CANDIDATES: tuple[str, ...] = (
+    "/usr/bin/swtpm",
+    "/usr/local/bin/swtpm",
+)
+
+# How long to wait for the swtpm control socket before starting QEMU anyway.
+SWTPM_START_TIMEOUT = 5.0
+
 # A full operating system installation needs room to breathe.
 MIN_MEMORY_MB = 2048
 MAX_MEMORY_MB = 65536
@@ -77,6 +91,13 @@ def qemu_binary() -> str | None:
             candidate = Path(base) / "qemu" / "qemu-system-x86_64.exe"
             if candidate.is_file():
                 return str(candidate)
+    return None
+
+
+def _first_existing(candidates: tuple[str, ...]) -> str | None:
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
     return None
 
 
@@ -108,6 +129,16 @@ def find_ovmf(
     return None, None
 
 
+def swtpm_binary() -> str | None:
+    """Return the path to ``swtpm``, if it is installed."""
+    return shutil.which("swtpm") or shutil.which("swtpm.exe")
+
+
+def find_swtpm(candidates: tuple[str, ...] = SWTPM_CANDIDATES) -> str | None:
+    """Return the path to the ``swtpm`` emulator, if it is installed."""
+    return swtpm_binary() or _first_existing(candidates)
+
+
 def accelerator() -> str:
     """Return the QEMU accelerator list for this host, fastest first."""
     if platform.system() == "Windows":
@@ -135,6 +166,7 @@ def check_requirements() -> list[Requirement]:
     qemu = qemu_binary()
     code, vars_file = find_ovmf(qemu=qemu)
     accel = accelerator()
+    swtpm = find_swtpm()
     return [
         Requirement(
             name="QEMU",
@@ -152,6 +184,13 @@ def check_requirements() -> list[Requirement]:
             detail=vars_file or "nessuna immagine OVMF_VARS abbinata al codice",
         ),
         Requirement(
+            name="TPM 2.0 (swtpm)",
+            found=swtpm is not None,
+            detail=swtpm
+            or "swtpm non trovato: Windows 11 richiederà il trucco del registro",
+            optional=True,
+        ),
+        Requirement(
             name="Accelerazione hardware",
             found=accel != "tcg",
             detail=accel,
@@ -160,8 +199,8 @@ def check_requirements() -> list[Requirement]:
 
 
 def missing_requirements() -> list[Requirement]:
-    """Return only the requirements that are not satisfied."""
-    return [r for r in check_requirements() if not r.found]
+    """Return only the mandatory requirements that are not satisfied."""
+    return [r for r in check_requirements() if not r.found and not r.optional]
 
 
 def validate_request(request: InstallRequest) -> None:
@@ -188,11 +227,16 @@ def build_command(
     request: InstallRequest,
     ovmf_code: str | None = None,
     ovmf_vars: str | None = None,
+    swtpm_socket: str | None = None,
 ) -> list[str]:
     """Build the QEMU command line for ``request``.
 
     ``ovmf_vars`` must already be a writable per-run copy; see
-    :func:`prepare_vars_copy`.
+    :func:`prepare_vars_copy`.  The TPM arguments are added only when
+    ``swtpm_socket`` is given: the caller passes the per-run socket of an
+    emulator it actually started, so a missing emulator (or merely an
+    installed ``swtpm`` binary with nothing listening) leaves the command
+    untouched.
     """
     qemu = qemu_binary() or "qemu-system-x86_64"
     command = [
@@ -210,6 +254,12 @@ def build_command(
         ]
         if ovmf_vars:
             command += ["-drive", f"if=pflash,format=raw,file={ovmf_vars}"]
+    if swtpm_socket:
+        command += [
+            "-chardev", f"socket,id=chrtpm,path={swtpm_socket}",
+            "-tpmdev", "emulator,id=tpm0,chardev=chrtpm",
+            "-device", "tpm-tis,tpmdev=tpm0",
+        ]
     # The target drive: AHCI/SATA, because the Windows installer has no
     # virtio drivers.  Caching is disabled so nothing is lost on shutdown.
     command += [
@@ -236,6 +286,8 @@ class VmBackend:
 
     def __init__(self) -> None:
         self._process: subprocess.Popen[str] | None = None
+        self._swtpm_process: subprocess.Popen[bytes] | None = None
+        self._swtpm_socket: str | None = None
         self._cancelled = False
         self._workdir: str | None = None
 
@@ -250,7 +302,14 @@ class VmBackend:
         Safe to call from another thread and before the process exists.
         """
         self._cancelled = True
-        process = self._process
+        self._stop_process(self._process)
+        self._stop_process(self._swtpm_process)
+        self._remove_swtpm_socket()
+
+    @staticmethod
+    def _stop_process(
+        process: subprocess.Popen[str] | subprocess.Popen[bytes] | None,
+    ) -> None:
         if process is None or process.poll() is not None:
             return
         process.terminate()
@@ -300,21 +359,22 @@ class VmBackend:
             else None
         )
 
-        command = build_command(request, ovmf_code, ovmf_vars)
+        swtpm_socket = self._prepare_tpm(progress)
+        if self._cancelled:
+            return 0
+
+        command = build_command(
+            request,
+            ovmf_code,
+            ovmf_vars,
+            swtpm_socket,
+        )
         elevated = privileges.elevate_command(command)
         progress(20, "Avvio della macchina virtuale…")
         progress(None, "Comando: " + " ".join(elevated))
         progress(None, "Completa l'installazione nella finestra della macchina virtuale.")
 
-        try:
-            self._process = subprocess.Popen(
-                elevated,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-        except OSError as exc:
-            raise BackendError(f"Impossibile avviare QEMU: {exc}") from exc
+        self._process = self._launch_qemu(elevated)
 
         progress(30, "Installazione in corso nella macchina virtuale…")
         try:
@@ -341,8 +401,86 @@ class VmBackend:
         progress(100, "Macchina virtuale chiusa. Il disco è pronto per l'avvio.")
         return code
 
+    @staticmethod
+    def _launch_qemu(elevated: list[str]) -> subprocess.Popen[str]:
+        """Start QEMU, turning a launch failure into ``BackendError``."""
+        try:
+            return subprocess.Popen(
+                elevated,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+        except OSError as exc:
+            raise BackendError(f"Impossibile avviare QEMU: {exc}") from exc
+
+    def _prepare_tpm(self, progress: ProgressCallback) -> str | None:
+        """Start swtpm if available and return its per-run socket path.
+
+        ``None`` means no TPM should be added to the QEMU command: either
+        swtpm is not installed or it failed to start.  The socket lives in
+        this run's own workdir, never in the shared temporary directory.
+        """
+        binary = find_swtpm()
+        if binary is None:
+            return None
+        progress(15, "Preparazione del TPM 2.0…")
+        assert self._workdir is not None
+        return self._start_swtpm(binary, self._workdir, progress)
+
+    # ------------------------------------------------------------------
+    def _start_swtpm(
+        self,
+        binary: str,
+        workdir: str,
+        progress: ProgressCallback,
+    ) -> str | None:
+        """Start a software TPM and return its control socket path."""
+        state_dir = os.path.join(workdir, "swtpm-state")
+        os.makedirs(state_dir, exist_ok=True)
+        socket_path = os.path.join(workdir, "swtpm.sock")
+        command = [
+            binary,
+            "socket",
+            "--tpm2",
+            "--tpmstate", f"dir={state_dir}",
+            "--ctrl", f"type=unixio,path={socket_path}",
+            "--terminate",
+        ]
+        try:
+            self._swtpm_process = subprocess.Popen(
+                command,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            progress(None, f"TPM 2.0 non avviato: {exc}")
+            return None
+        self._swtpm_socket = socket_path
+        self._wait_for_swtpm_socket(socket_path)
+        return socket_path
+
+    def _wait_for_swtpm_socket(self, socket_path: str) -> None:
+        deadline = time.monotonic() + SWTPM_START_TIMEOUT
+        while time.monotonic() < deadline:
+            if os.path.exists(socket_path):
+                return
+            process = self._swtpm_process
+            if process is None or process.poll() is not None or self._cancelled:
+                return
+            time.sleep(0.05)
+
+    def _remove_swtpm_socket(self) -> None:
+        if self._swtpm_socket:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(self._swtpm_socket)
+            self._swtpm_socket = None
+
     # ------------------------------------------------------------------
     def _cleanup(self) -> None:
+        self._stop_process(self._swtpm_process)
+        self._swtpm_process = None
+        self._remove_swtpm_socket()
         self._process = None
         if self._workdir and os.path.isdir(self._workdir):
             shutil.rmtree(self._workdir, ignore_errors=True)

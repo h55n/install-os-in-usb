@@ -52,11 +52,16 @@ class InstallRequest:
 
 @dataclass(frozen=True)
 class Requirement:
-    """A single external dependency a backend needs."""
+    """A single external dependency a backend needs.
+
+    ``optional`` dependencies improve the experience when present but must not
+    stop an installation when they are missing.
+    """
 
     name: str
     found: bool
     detail: str = ""
+    optional: bool = False
 
 
 # Called by a backend to report progress: (percentage or None, message).

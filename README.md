@@ -36,7 +36,7 @@ Two modes, one that works for every system and one optimised per distribution:
 
 ## Requirements
 
-- **Linux host** (Ubuntu 22.04+ / Debian 12+): Python 3.11+, `qemu-system-x86`, `ovmf`, `wimtools`, `squashfs-tools`, `parted`, `polkit`.
+- **Linux host** (Ubuntu 22.04+ / Debian 12+): Python 3.11+, `qemu-system-x86`, `ovmf`, `wimtools`, `squashfs-tools`, `parted`, `polkit`. Optional: `swtpm` for Windows 11.
 - **Windows 11 host**: Python 3.11+, QEMU for Windows, wimlib (binaries). Requires administrator privileges.
 
 ## Installation (development)
@@ -83,9 +83,9 @@ tests/                 # automated tests
 5. Close the virtual machine when the installation has finished. The drive now
    boots on other (UEFI) machines.
 
-**Windows 11 ISOs** stop with a requirements error because the virtual machine has
-no TPM 2.0 yet; the usual `Shift+F10` registry bypass works in the meantime.
-Adding an emulated TPM is tracked in the issue list.
+**Windows 11 ISOs** need a TPM 2.0. When `swtpm` is installed (Debian/Ubuntu:
+`sudo apt install swtpm`) the virtual machine provides an emulated one
+automatically; without it, use the usual `Shift+F10` registry bypass.
 
 ## Warnings
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 
 import pytest
@@ -303,8 +304,6 @@ def test_cancelled_run_does_not_raise(patched_vm, fake_iso):
 
 
 def test_run_cleans_up_its_temporary_directory(patched_vm, monkeypatch, fake_iso):
-    import os
-
     created: list[str] = []
     real_mkdtemp = vm.tempfile.mkdtemp
 
@@ -318,6 +317,133 @@ def test_run_cleans_up_its_temporary_directory(patched_vm, monkeypatch, fake_iso
     patched_vm.run(make_request(fake_iso), lambda p, m: None)
     assert created
     assert not any(os.path.isdir(path) for path in created)
+
+
+# ----------------------------------------------------------------------
+# Optional TPM 2.0 emulation through swtpm
+# ----------------------------------------------------------------------
+def test_find_swtpm_picks_the_first_existing_candidate(tmp_path, monkeypatch):
+    present = tmp_path / "swtpm"
+    present.write_bytes(b"\x00")
+    monkeypatch.setattr(vm, "swtpm_binary", lambda: None)
+    found = vm.find_swtpm(
+        candidates=(str(tmp_path / "missing"), str(present)),
+    )
+    assert found == str(present)
+
+
+def test_find_swtpm_is_none_when_the_binary_is_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(vm, "swtpm_binary", lambda: None)
+    assert vm.find_swtpm(candidates=(str(tmp_path / "missing"),)) is None
+
+
+def test_check_requirements_reports_swtpm_as_optional(monkeypatch):
+    monkeypatch.setattr(vm, "find_swtpm", lambda: None)
+    requirement = next(
+        r for r in vm.check_requirements() if "swtpm" in r.name.lower()
+    )
+    assert requirement.optional
+    assert not requirement.found
+    assert all("swtpm" not in r.name.lower() for r in vm.missing_requirements())
+
+
+def test_check_requirements_marks_a_found_swtpm(monkeypatch):
+    monkeypatch.setattr(vm, "find_swtpm", lambda: "/usr/bin/swtpm")
+    requirement = next(
+        r for r in vm.check_requirements() if "swtpm" in r.name.lower()
+    )
+    assert requirement.optional
+    assert requirement.found
+
+
+def test_build_command_adds_tpm_when_swtpm_is_available(fake_iso, tmp_path):
+    socket_path = tmp_path / "swtpm.sock"
+    cmd = " ".join(
+        vm.build_command(make_request(fake_iso), swtpm_socket=str(socket_path))
+    )
+    assert f"-chardev socket,id=chrtpm,path={socket_path}" in cmd
+    assert "-tpmdev emulator,id=tpm0,chardev=chrtpm" in cmd
+    assert "-device tpm-tis,tpmdev=tpm0" in cmd
+
+
+def test_build_command_has_no_tpm_when_swtpm_is_missing(fake_iso, monkeypatch):
+    monkeypatch.setattr(vm, "find_swtpm", lambda: None)
+    cmd = vm.build_command(make_request(fake_iso))
+    assert "-chardev" not in cmd
+    assert "-tpmdev" not in cmd
+    assert "tpm-tis" not in " ".join(cmd)
+
+
+def test_build_command_has_no_tpm_without_a_socket_even_if_swtpm_is_installed(
+    fake_iso, monkeypatch
+):
+    # Regression: merely having the swtpm binary installed must not add TPM
+    # arguments pointing at a socket nobody created; only an explicit
+    # per-run socket from a started emulator does.
+    monkeypatch.setattr(vm, "find_swtpm", lambda: "/usr/bin/swtpm")
+    cmd = " ".join(vm.build_command(make_request(fake_iso)))
+    assert "-chardev" not in cmd
+    assert "-tpmdev" not in cmd
+    assert "tpm-tis" not in cmd
+
+
+def test_run_starts_and_stops_swtpm(patched_vm, monkeypatch, fake_iso, tmp_path):
+    commands: list[list[str]] = []
+    processes: list[FakeProcess] = []
+    sockets: list[str] = []
+
+    def fake_popen(command, **kwargs):
+        commands.append(list(command))
+        process = FakeProcess()
+        processes.append(process)
+        if command[1:2] == ["socket"]:
+            control = command[command.index("--ctrl") + 1]
+            socket_path = control.split("path=", 1)[1]
+            sockets.append(socket_path)
+            open(socket_path, "wb").close()
+        return process
+
+    monkeypatch.setattr(vm, "find_swtpm", lambda: "/usr/bin/swtpm")
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+
+    assert patched_vm.run(make_request(fake_iso), lambda p, m: None) == 0
+
+    swtpm_command = next(c for c in commands if c[1:2] == ["socket"])
+    assert "--tpm2" in swtpm_command
+    assert "--terminate" in swtpm_command
+    state = swtpm_command[swtpm_command.index("--tpmstate") + 1]
+    assert state.startswith("dir=")
+    assert sockets
+    assert all(not os.path.exists(path) for path in sockets)
+    assert processes[0].terminated
+    assert "-device" in commands[-1]
+    assert "tpm-tis,tpmdev=tpm0" in commands[-1]
+
+
+def test_run_without_swtpm_keeps_the_old_command(
+    patched_vm, monkeypatch, fake_iso
+):
+    commands: list[list[str]] = []
+
+    def fake_popen(command, **kwargs):
+        commands.append(list(command))
+        return FakeProcess()
+
+    monkeypatch.setattr(vm, "find_swtpm", lambda: None)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+
+    assert patched_vm.run(make_request(fake_iso), lambda p, m: None) == 0
+    assert len(commands) == 1
+    assert "-chardev" not in commands[0]
+    assert "-tpmdev" not in commands[0]
+
+
+def test_cancel_stops_the_swtpm_process(patched_vm):
+    process = FakeProcess()
+    patched_vm._swtpm_process = process
+    patched_vm.cancel()
+    assert process.terminated
+    assert patched_vm.cancelled
 
 
 def test_run_puts_a_windows_disk_back_online(patched_vm, monkeypatch, fake_iso):

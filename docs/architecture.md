@@ -42,7 +42,7 @@ These are deliberate; please do not "optimise" them away without a hardware test
 | `cache=none` | Nothing stays in a host cache that a sudden shutdown could lose. |
 | `-cpu max` | Exposes the richest CPU model the accelerator can offer, including the instructions Windows 11 checks for. |
 | User-mode networking | Lets the installer fetch updates and language packs without needing privileges for a bridge. |
-| No TPM yet | Windows 11 checks for TPM 2.0 and Secure Boot. Adding `swtpm` means another external dependency, so it is deferred; the documented workaround is the usual registry bypass in the installer. See the issue tracker. |
+| Optional TPM 2.0 | Windows 11 checks for TPM 2.0 and Secure Boot. When `swtpm` is installed the backend starts an emulated TPM in the per-run temporary directory and passes its socket to QEMU through `-tpmdev emulator` and `-device tpm-tis`. Without `swtpm` the command is unchanged and the registry bypass still works. Secure Boot is a separate task. |
 
 ## Privilege handling
 

@@ -36,7 +36,7 @@ Due modalità, una comune a tutti i sistemi e una ottimizzata per distribuzione:
 
 ## Requisiti
 
-- **Host Linux** (Ubuntu 22.04+/Debian 12+): Python 3.11+, `qemu-system-x86`, `ovmf`, `wimtools`, `squashfs-tools`, `parted`, `polkit`.
+- **Host Linux** (Ubuntu 22.04+/Debian 12+): Python 3.11+, `qemu-system-x86`, `ovmf`, `wimtools`, `squashfs-tools`, `parted`, `polkit`. Opzionale: `swtpm` per Windows 11.
 - **Host Windows 11**: Python 3.11+, QEMU per Windows, wimlib (binari). Richiede privilegi di amministratore.
 
 ## Installazione (sviluppo)
@@ -83,10 +83,10 @@ tests/                 # test automatici
 5. Chiudi la macchina virtuale a installazione finita. Il disco ora si avvia su
    altri computer (UEFI).
 
-**Con le ISO di Windows 11** l'installazione si ferma con un errore sui requisiti,
-perché la macchina virtuale non ha ancora un TPM 2.0; nel frattempo funziona la
-consueta modifica al registro con `Maiusc+F10`. L'aggiunta di un TPM emulato è
-tracciata nelle issue.
+**Con le ISO di Windows 11** serve un TPM 2.0. Se `swtpm` è installato
+(Debian/Ubuntu: `sudo apt install swtpm`) la macchina virtuale ne fornisce uno
+emulato automaticamente; altrimenti resta la consueta modifica al registro con
+`Maiusc+F10`.
 
 ## Avvertenze
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "install-os-in-usb"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Installa un sistema operativo (Windows o Linux) su un disco USB esterno partendo da una ISO."
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}

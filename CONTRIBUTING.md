@@ -104,6 +104,29 @@ A longer body after a blank line is welcome when the reasoning is not obvious.
   (see the roadmap). Do not hardcode new user-facing strings in English until that lands —
   follow the existing pattern and we will translate everything together.
 
+## How pull requests are handled
+
+We want contributing here to be worth your time.
+
+- **A first answer within two days.** Every pull request and issue gets a reply — a
+  review, a question, or at least an acknowledgement — within two days.
+- **CI for first-time contributors.** GitHub holds the CI run of a first pull request
+  until a maintainer approves it; we do that as part of the first review.
+- **Reviews say what blocks and what does not.** A review separates the changes needed
+  before merging from suggestions that can wait. Non-blocking points become their own
+  issues, so they do not hold your pull request back.
+- **Merging.** A pull request is merged when CI is green, `ruff check` and `pytest` pass,
+  and the blocking points are resolved. We usually squash-merge with a clean commit
+  message and keep you as author or co-author.
+- **Credit.** Every merged contribution — code, docs, translations, hardware reports —
+  is listed in the [Contributors](README.md#contributors) section of the README and
+  in the release notes in [CHANGELOG.md](CHANGELOG.md).
+- **Stalled work.** If a pull request has had no activity for 30 days after a review,
+  we may finish it ourselves; your commits and credit stay.
+- **Transparency.** Some reviews and routine maintenance are carried out with the help
+  of an AI assistant (Claude Code). Its comments are marked as such and follow the
+  rules on this page. You can always ask for a human maintainer.
+
 ## Reporting bugs and asking for features
 
 Use the issue templates — they ask for the information we always end up needing

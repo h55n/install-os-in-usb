@@ -105,6 +105,31 @@ Un corpo più lungo dopo una riga vuota è benvenuto quando il motivo non è evi
   è in programma (vedi la roadmap). Non inserire nuove stringhe visibili all'utente
   direttamente in inglese finché non arriva: segui lo schema esistente e tradurremo tutto insieme.
 
+## Come vengono gestite le pull request
+
+Vogliamo che contribuire qui valga il tuo tempo.
+
+- **Una prima risposta entro due giorni.** Ogni pull request e ogni issue riceve una
+  risposta — una revisione, una domanda o almeno una conferma di lettura — entro due giorni.
+- **CI per chi contribuisce la prima volta.** GitHub trattiene i controlli automatici
+  della prima pull request finché un maintainer non li approva; lo facciamo durante la
+  prima revisione.
+- **Le revisioni distinguono ciò che blocca da ciò che no.** Una revisione separa le
+  modifiche necessarie prima dell'unione dai suggerimenti che possono aspettare. I punti
+  non bloccanti diventano issue a parte, così non trattengono la tua pull request.
+- **Unione.** Una pull request viene unita quando la CI è verde, `ruff check` e `pytest`
+  passano e i punti bloccanti sono risolti. Di solito usiamo lo squash con un messaggio di
+  commit pulito e ti manteniamo come autore o coautore.
+- **Riconoscimento.** Ogni contributo unito — codice, documentazione, traduzioni,
+  segnalazioni da hardware — compare nella sezione [Chi ha contribuito](README.it.md#chi-ha-contribuito)
+  del README e nelle note di rilascio in [CHANGELOG.md](CHANGELOG.md).
+- **Lavori fermi.** Se una pull request resta senza attività per 30 giorni dopo una
+  revisione, possiamo completarla noi; i tuoi commit e il riconoscimento restano.
+- **Trasparenza.** Alcune revisioni e la manutenzione ordinaria sono svolte con l'aiuto
+  di un assistente di intelligenza artificiale (Claude Code). I suoi commenti sono
+  segnalati come tali e seguono le regole di questa pagina. Puoi sempre chiedere un
+  maintainer umano.
+
 ## Segnalare errori e chiedere funzionalità
 
 Usa i modelli delle issue: chiedono le informazioni che finiamo sempre per dover chiedere

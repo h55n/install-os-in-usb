@@ -1,0 +1,73 @@
+name: Welcome
+
+# Greets people the first time they open an issue or a pull request.
+# pull_request_target is used so the workflow can comment on pull requests from
+# forks. It never checks out or runs the contributor's code: it only reads the
+# event payload and posts a comment, which is what makes this trigger safe here.
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  welcome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const isPr = context.eventName === 'pull_request_target';
+            const item = isPr ? context.payload.pull_request : context.payload.issue;
+            const login = item.user.login;
+            if (item.user.type === 'Bot') return;
+
+            // Count everything this person has opened here; 1 means this one.
+            const previous = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              creator: login,
+              state: 'all',
+              per_page: 100,
+            });
+            if (previous.length > 1) return;
+
+            const base = `https://github.com/${context.repo.owner}/${context.repo.repo}`;
+            const body = isPr
+              ? [
+                  `Thank you for your first pull request, @${login}! 🎉`,
+                  '',
+                  'A maintainer will reply within two days. Because this is your first pull request, ' +
+                    'GitHub holds the CI run until a maintainer approves it — that is expected. ' +
+                    'Meanwhile, please check that `ruff check src tests` and `pytest -q` pass locally.',
+                  '',
+                  `Once merged, your contribution is credited in the [README](${base}#contributors) ` +
+                    `and in the [changelog](${base}/blob/main/CHANGELOG.md). ` +
+                    `See [how pull requests are handled](${base}/blob/main/CONTRIBUTING.md#how-pull-requests-are-handled).`,
+                  '',
+                  `🇮🇹 Grazie per la tua prima pull request! Riceverai una risposta entro due giorni; ` +
+                    `puoi scrivere anche in italiano.`,
+                ]
+              : [
+                  `Thank you for opening your first issue here, @${login}!`,
+                  '',
+                  'A maintainer will reply within two days. If this is about a run on real hardware, ' +
+                    `the [hardware report template](${base}/issues/new?template=hardware_report.yml) ` +
+                    'lists the details that help most.',
+                  '',
+                  `Want to fix something yourself? Issues labelled ` +
+                    `[good first issue](${base}/labels/good%20first%20issue) are a good start.`,
+                  '',
+                  `🇮🇹 Grazie per la tua prima segnalazione! Puoi scrivere anche in italiano.`,
+                ];
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: item.number,
+              body: body.join('\n'),
+            });

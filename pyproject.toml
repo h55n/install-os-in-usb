@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "install-os-in-usb"
 version = "0.2.0"
 description = "Installa un sistema operativo (Windows o Linux) su un disco USB esterno partendo da una ISO."
 readme = "README.md"
-license = {text = "GPL-3.0-or-later"}
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{name = "Hacking Labs APS", email = "info@hackinglabs.it"}]
 keywords = ["usb", "installer", "iso", "windows", "linux", "qemu"]
@@ -15,11 +16,15 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: X11 Applications :: Qt",
     "Intended Audience :: End Users/Desktop",
-    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows :: Windows 11",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: System :: Installation/Setup",
+    "Topic :: System :: Filesystems",
+    "Natural Language :: Italian",
 ]
 dependencies = [
     "PySide6>=6.6",
@@ -30,7 +35,10 @@ dev = ["pytest>=8", "ruff>=0.5"]
 
 [project.urls]
 Homepage = "https://github.com/hackinglabs-stack/install-os-in-usb"
+Documentation = "https://github.com/hackinglabs-stack/install-os-in-usb/wiki"
+Changelog = "https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CHANGELOG.md"
 Issues = "https://github.com/hackinglabs-stack/install-os-in-usb/issues"
+Source = "https://github.com/hackinglabs-stack/install-os-in-usb"
 
 [project.scripts]
 install-os-in-usb = "install_os_in_usb.__main__:main"

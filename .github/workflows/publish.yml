@@ -1,0 +1,89 @@
+name: Publish to PyPI
+
+# Publishing happens only when a release is published on GitHub, never on a
+# push: a version that is on PyPI cannot be replaced or re-uploaded, so the
+# trigger has to be a deliberate act rather than a side effect of merging.
+on:
+  release:
+    types: [published]
+  # Lets a maintainer rehearse the whole thing against TestPyPI first.
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Where to upload"
+        required: true
+        default: testpypi
+        type: choice
+        options: [testpypi, pypi]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and check the distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install build twine
+      - run: python -m build
+      - name: Check the metadata PyPI will render
+        run: twine check --strict dist/*
+
+      # The tag and the version in the package have to agree. Publishing
+      # v0.2.0 from a tree that says 0.3.0 would put the wrong thing on PyPI
+      # under a name nobody can take back.
+      - name: Check the tag matches the package version
+        if: github.event_name == 'release'
+        run: |
+          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
+          tag="${GITHUB_REF_NAME#v}"
+          echo "tag=$tag package=$package_version"
+          if [ "$tag" != "$package_version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $package_version"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+
+  testpypi:
+    name: Upload to TestPyPI
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      # Trusted Publishing: PyPI verifies this workflow's identity through
+      # OIDC, so there is no API token to store, leak or rotate.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi:
+    name: Upload to PyPI
+    needs: build
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

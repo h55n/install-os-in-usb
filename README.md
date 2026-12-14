@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/hackinglabs-stack/install-os-in-usb/actions/workflows/ci.yml/badge.svg)](https://github.com/hackinglabs-stack/install-os-in-usb/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hackinglabs-stack/install-os-in-usb?include_prereleases)](https://github.com/hackinglabs-stack/install-os-in-usb/releases)
-[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/LICENSE)
 [![Good first issues](https://img.shields.io/github/issues/hackinglabs-stack/install-os-in-usb/good%20first%20issue?color=7057ff&label=good%20first%20issues)](https://github.com/hackinglabs-stack/install-os-in-usb/labels/good%20first%20issue)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md)
 
-🇮🇹 [Versione italiana](README.it.md)
+🇮🇹 [Versione italiana](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/README.it.md)
 
 Install a complete operating system (Windows or Linux) on an external USB drive
 starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical interface.
@@ -37,11 +37,11 @@ starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical in
 
 | Start: pick ISO and drive | Installation in progress (VM mode) |
 |---|---|
-| ![Start](docs/img/anteprima-1-avvio.png) | ![Installing](docs/img/anteprima-2-installazione.png) |
+| ![Start](https://raw.githubusercontent.com/hackinglabs-stack/install-os-in-usb/main/docs/img/anteprima-1-avvio.png) | ![Installing](https://raw.githubusercontent.com/hackinglabs-stack/install-os-in-usb/main/docs/img/anteprima-2-installazione.png) |
 
 | Installation finished | Offline Debian/Ubuntu mode: the account to create |
 |---|---|
-| ![Finished](docs/img/anteprima-3-completata.png) | ![Offline mode](docs/img/anteprima-4-offline.png) |
+| ![Finished](https://raw.githubusercontent.com/hackinglabs-stack/install-os-in-usb/main/docs/img/anteprima-3-completata.png) | ![Offline mode](https://raw.githubusercontent.com/hackinglabs-stack/install-os-in-usb/main/docs/img/anteprima-4-offline.png) |
 
 ## How it works
 
@@ -140,7 +140,7 @@ check follows whichever mode is selected.
 
 Contributions are welcome, from a one-line fix to a whole backend.
 
-- Read the **[contributing guide](CONTRIBUTING.md)** for the development setup, how to test
+- Read the **[contributing guide](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md)** for the development setup, how to test
   safely against a loopback file instead of a real disk, and how to open a pull request.
 - Good entry points are issues labelled
   [`good first issue`](https://github.com/hackinglabs-stack/install-os-in-usb/labels/good%20first%20issue)
@@ -161,9 +161,9 @@ Contributions are welcome, from a one-line fix to a whole backend.
 | Packaging | [AppImage/.deb](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16) · [Windows installer](https://github.com/hackinglabs-stack/install-os-in-usb/issues/17) |
 
 Every pull request gets a first answer within two days, and every merged
-contribution is credited — see [How pull requests are handled](CONTRIBUTING.md#how-pull-requests-are-handled).
+contribution is credited — see [How pull requests are handled](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md#how-pull-requests-are-handled).
 
-Everyone taking part is expected to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
+Everyone taking part is expected to follow our [Code of Conduct](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CODE_OF_CONDUCT.md).
 
 ## Contributors
 
@@ -179,6 +179,6 @@ Maintained by [Hacking Labs APS](https://github.com/hackinglabs-stack).
 ## License
 
 This project is released under the **GNU General Public License v3.0**.
-See the [LICENSE](LICENSE) file.
+See the [LICENSE](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/LICENSE) file.
 
 Copyright © 2026 Hacking Labs APS

@@ -10,6 +10,17 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+### Changed
+
+- The project is ready to be published on PyPI. The licence is declared as an SPDX
+  expression rather than the deprecated classifier, the README links and images are
+  absolute so the PyPI page renders them, the Python versions and the changelog,
+  documentation and source URLs are declared, and the distributions pass
+  `twine check --strict`. A `Publish to PyPI` workflow uploads them through Trusted
+  Publishing when a release is published, with no API token stored anywhere; it
+  refuses to publish when the tag and the version in `pyproject.toml` disagree, and
+  it can be run by hand against TestPyPI first.
+
 ## [0.2.0] – 2026-12-14
 
 **Beta.** The program erases the drive you point it at and has not yet been run on

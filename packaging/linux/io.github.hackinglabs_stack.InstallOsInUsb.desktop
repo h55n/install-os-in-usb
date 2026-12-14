@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Install OS in USB
+GenericName=USB operating system installer
+GenericName[it]=Installatore di sistemi operativi su USB
+Comment=Install Windows or Linux on an external USB drive from an ISO
+Comment[it]=Installa Windows o Linux su un disco USB esterno partendo da una ISO
+Exec=install-os-in-usb
+Icon=io.github.hackinglabs_stack.InstallOsInUsb
+Terminal=false
+Categories=System;Utility;
+Keywords=usb;iso;installer;windows;linux;qemu;portable;
+Keywords[it]=usb;iso;installatore;windows;linux;qemu;portatile;
+StartupNotify=true

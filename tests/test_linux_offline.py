@@ -293,8 +293,9 @@ def test_user_commands_create_the_account_and_its_password():
     assert "mario" in commands[0].argv
     assert "Mario Rossi" in commands[0].argv
     assert commands[1].argv == ("chroot", ROOT, "usermod", "-aG", "sudo", "mario")
-    assert commands[2].argv == ("chroot", ROOT, "chpasswd")
-    assert commands[2].stdin == "mario:segreta\n"
+    chpasswd = next(command for command in commands if "chpasswd" in command.argv)
+    assert chpasswd.argv == ("chroot", ROOT, "chpasswd")
+    assert chpasswd.stdin == "mario:segreta\n"
     # The password must never appear on the command line.
     assert all("segreta" not in " ".join(command.argv) for command in commands)
 
@@ -310,12 +311,76 @@ def test_user_commands_are_empty_without_a_user_name():
 
 def test_bootloader_commands_use_a_removable_uefi_grub():
     commands = bootloader_commands(ROOT)
-    grub = commands[0].argv
+    grub = next(command.argv for command in commands if "grub-install" in command.argv)
     assert grub[:3] == ("chroot", ROOT, "grub-install")
     assert "--target=x86_64-efi" in grub
     assert f"--efi-directory={ESP_MOUNT}" in grub
     assert "--removable" in grub
-    assert commands[1].argv[-1] == "/boot/grub/grub.cfg"
+    assert "--uefi-secure-boot" not in grub
+    assert commands[-1].argv[-1] == "/boot/grub/grub.cfg"
+
+
+def test_bootloader_commands_answer_debconf_before_grub_install():
+    # The installed system's own GRUB upgrades must keep EFI/BOOT current and
+    # never write a boot entry into the NVRAM of the PC it is plugged into.
+    commands = bootloader_commands(ROOT)
+    assert commands[0].argv == ("chroot", ROOT, "debconf-set-selections")
+    assert "grub2/force_efi_extra_removable boolean true" in commands[0].stdin
+    assert "grub2/update_nvram boolean false" in commands[0].stdin
+
+
+def test_bootloader_commands_ask_for_secure_boot_explicitly():
+    commands = bootloader_commands(ROOT, secure_boot=True)
+    grub = next(command.argv for command in commands if "grub-install" in command.argv)
+    assert "--uefi-secure-boot" in grub
+    assert "--removable" in grub
+
+
+def test_secure_boot_needs_both_the_signed_shim_and_the_signed_grub(tmp_path):
+    root = tmp_path / "root"
+    shim = root / "usr/lib/shim/shimx64.efi.signed.latest"
+    grub = root / "usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
+    assert linux_offline.secure_boot_available(str(root)) is False
+    shim.parent.mkdir(parents=True)
+    shim.write_bytes(b"shim")
+    assert linux_offline.secure_boot_available(str(root)) is False
+    grub.parent.mkdir(parents=True)
+    grub.write_bytes(b"grub")
+    assert linux_offline.secure_boot_available(str(root)) is True
+
+
+def test_user_commands_add_the_desktop_groups_that_exist():
+    commands = user_commands(ROOT, SETTINGS)
+    groups = next(command for command in commands if "getent" in " ".join(command.argv))
+    script = groups.argv[groups.argv.index("-c") + 1]
+    for group in ("audio", "video", "plugdev", "netdev"):
+        assert group in script
+    # Each group is checked first, so an image without one does not fail...
+    assert 'getent group "$g"' in script
+    # ...and the user name is an argument, never part of the script text.
+    assert "mario" not in script
+    assert groups.argv[-1] == "mario"
+
+
+def test_the_desktop_groups_script_skips_absent_groups(tmp_path):
+    # Run the generated script for real, with getent and usermod faked.
+    import shutil as real_shutil
+
+    sh = real_shutil.which("sh")
+    if sh is None or os.name == "nt":
+        pytest.skip("needs a POSIX shell")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "usermod.log"
+    (bin_dir / "getent").write_text('#!/bin/sh\n[ "$2" = audio ] || [ "$2" = plugdev ]\n')
+    (bin_dir / "usermod").write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    for tool in ("getent", "usermod"):
+        (bin_dir / tool).chmod(0o755)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+    subprocess.run(
+        [sh, "-c", linux_offline.desktop_groups_script(), "sh", "mario"], env=env, check=True
+    )
+    assert log.read_text().splitlines() == ["-aG audio mario", "-aG plugdev mario"]
 
 
 def test_chroot_mounts_bind_the_pseudo_filesystems():
@@ -450,6 +515,7 @@ class FakeProcess:
         self.terminated = False
         self.killed = False
         self.stdin_seen: str | None = None
+        self.stdin = None
 
     def poll(self):
         return None if not self.terminated else self.returncode
@@ -487,7 +553,8 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
 
     monkeypatch.setattr(linux_offline, "create_workdir", fake_create_workdir)
     monkeypatch.setattr(
-        linux_offline, "extract_iso_file", lambda iso, entry, dest, on_chunk=None: None
+        linux_offline, "extract_iso_file",
+        lambda iso, entry, dest, on_chunk=None, index=None: None,
     )
     monkeypatch.setattr(
         linux_offline, "blkid_uuid",
@@ -510,8 +577,16 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
 
     written: dict[str, str] = {}
 
-    def run_command(argv, stdin=None):
+    def run_command(argv, stdin=None, forward=None):
         commands.append((tuple(argv), stdin))
+        if "grub-install" in argv:
+            # What grub-install leaves on the ESP: the removable loader, and
+            # on some versions shim's fallback, which has to go.
+            boot = os.path.join(argv[1], "boot", "efi", "EFI", "BOOT")
+            os.makedirs(boot, exist_ok=True)
+            for name in ("BOOTX64.EFI", "fbx64.efi"):
+                with open(os.path.join(boot, name), "wb") as handle:
+                    handle.write(b"efi")
 
     def write_file(path, content):
         written[path] = content
@@ -653,7 +728,7 @@ def test_run_gives_the_disk_back(orchestration):
 def test_run_cleans_up_after_a_failing_command(orchestration, monkeypatch):
     backend = orchestration["backend"]
 
-    def failing(argv, stdin=None):
+    def failing(argv, stdin=None, forward=None):
         if "grub-install" in argv:
             raise BackendError("grub rotto")
         orchestration["commands"].append((tuple(argv), stdin))
@@ -670,7 +745,7 @@ def test_run_stops_cleanly_when_cancelled_midway(orchestration):
     backend = orchestration["backend"]
     original = backend._run_command
 
-    def cancelling(argv, stdin=None):
+    def cancelling(argv, stdin=None, forward=None):
         if "useradd" in argv:
             backend.cancel()
             backend._check_cancelled()
@@ -722,17 +797,75 @@ def test_run_command_passes_the_stdin(monkeypatch):
     assert process.stdin_seen == "mario:segreta\n"
 
 
-def test_expand_squashfs_reports_moving_progress(monkeypatch):
+# What unsquashfs really prints without -i: a summary, then a progress bar
+# redrawn with a carriage return, which universal newlines split into lines.
+UNSQUASHFS_OUTPUT = [
+    "Parallel unsquashfs: Using 8 processors\n",
+    "185730 inodes (214003 blocks) to write\n",
+    "\n",
+    *[
+        f"[{'=' * (n // 10000)}{' ' * (21 - n // 10000)}] {n}/214003 {n * 100 // 214003:3d}%\n"
+        for n in range(0, 214004, 4280)
+    ],
+    "[=====================] 214003/214003 100%\n",
+    "\n",
+    "created 160321 files\n",
+    "created 21233 directories\n",
+]
+
+
+def test_unsquashfs_bar_reads_the_progress_bar():
+    assert linux_offline.unsquashfs_bar("[====\\     ] 1234/5678  21%") == (1234, 5678)
+    assert linux_offline.unsquashfs_bar("created 160321 files") is None
+    assert linux_offline.unsquashfs_bar("185730 inodes (214003 blocks) to write") is None
+
+
+def test_expand_squashfs_tracks_the_real_extraction(monkeypatch):
+    # Issue #19: the percentage must rise across the extraction, not count
+    # bar redraws against an inode total and crawl at the floor.
     backend = LinuxOfflineBackend()
-    process = FakeProcess(
-        lines=["10 inodes (3 blocks) to write", *[f"file{i}" for i in range(10)]]
-    )
+    process = FakeProcess(lines=UNSQUASHFS_OUTPUT)
     monkeypatch.setattr(linux_offline.subprocess, "Popen", lambda *a, **k: process)
-    percentages: list[int] = []
-    backend._expand_squashfs("fs.squashfs", "/root", lambda p, m: percentages.append(p))
+    events: list[tuple[int | None, str]] = []
+    backend._expand_squashfs("fs.squashfs", "/root", lambda p, m: events.append((p, m)))
+    percentages = [p for p, _ in events]
     assert percentages[0] == 20
     assert percentages[-1] == 70
     assert percentages == sorted(percentages)
+    assert len(set(percentages)) > 10  # it moves, step by step
+    assert all(message.startswith("Estrazione del sistema") for _, message in events)
+    assert len(events) <= linux_offline.EXTRACTION_STEPS + 1  # not one log line per redraw
+
+
+def test_copy_progress_reports_each_tenth_with_a_message():
+    backend = LinuxOfflineBackend()
+    events: list[tuple[int | None, str]] = []
+    for copied in range(0, 1001, 1):
+        backend._copy_progress(copied, 1000, lambda p, m: events.append((p, m)))
+    assert len(events) == linux_offline.PROGRESS_STEPS + 1
+    assert all(message for _, message in events)
+    assert events[-1] == (20, "Copia del sistema dalla ISO: 100%")
+
+
+def test_run_command_can_forward_its_output(monkeypatch):
+    backend = LinuxOfflineBackend()
+    process = FakeProcess(lines=["Installing for x86_64-efi platform.\n", "\n",
+                                 "Installation finished. No error reported.\n"])
+    monkeypatch.setattr(linux_offline.subprocess, "Popen", lambda *a, **k: process)
+    forwarded: list[tuple[int | None, str]] = []
+    backend._run_command(["grub-install"], forward=lambda p, m: forwarded.append((p, m)))
+    assert forwarded == [
+        (None, "Installing for x86_64-efi platform."),
+        (None, "Installation finished. No error reported."),
+    ]
+
+
+def test_run_command_forwarding_still_reports_a_failure(monkeypatch):
+    backend = LinuxOfflineBackend()
+    process = FakeProcess(lines=["grub-install: error: disk not found.\n"], returncode=1)
+    monkeypatch.setattr(linux_offline.subprocess, "Popen", lambda *a, **k: process)
+    with pytest.raises(BackendError, match="disk not found"):
+        backend._run_command(["grub-install"], forward=lambda p, m: None)
 
 
 def test_expand_squashfs_reports_a_failure(monkeypatch):
@@ -933,6 +1066,9 @@ def test_live_cleanup_commands_purge_live_packages_remove_live_users_and_rebuild
     )
     assert any("userdel -r" in line and "ubuntu" in line and "mario" not in line for line in joined)
     assert any("update-initramfs -u -k all" in line for line in joined)
+    assert any("dracut --force --regenerate-all" in line for line in joined)
+    # With neither generator the step fails instead of silently doing nothing.
+    assert any("exit 1" in line for line in joined)
 
 
 def test_live_cleanup_keeps_target_user_even_if_named_ubuntu():
@@ -1000,3 +1136,160 @@ def test_run_refuses_a_drive_that_changed_since_it_was_confirmed(orchestration, 
     with pytest.raises(BackendError, match="non è più il disco che hai scelto"):
         orchestration["backend"].run(request, lambda percent, text: None)
     assert orchestration["commands"] == []
+
+
+# ----------------------------------------------------------------------
+# #19, #20, #21 and the boot portability checks, end to end
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize("full_name", ["Mario:Rossi", "Mario\nRossi", "Mario\rRossi"])
+def test_validate_request_rejects_a_full_name_with_a_colon_or_newline(fake_iso, full_name):
+    user = UserSettings(username="mario", full_name=full_name)
+    with pytest.raises(BackendError, match="Nome e cognome"):
+        validate_request(make_request(fake_iso, user=user))
+
+
+def test_validate_request_accepts_an_ordinary_full_name(fake_iso):
+    user = UserSettings(username="mario", full_name="Mario D'Alessandro-Rossi")
+    validate_request(make_request(fake_iso, user=user))
+
+
+def test_extract_iso_file_works_with_and_without_an_index(tmp_path, debian_iso, monkeypatch):
+    index = linux_offline.iso_index(debian_iso)
+    built = tmp_path / "built.squashfs"
+    linux_offline.extract_iso_file(debian_iso, "live/filesystem.squashfs", built)
+    assert built.read_bytes() == b"SQUASHFS-CONTENT"
+
+    def no_second_parse(path):
+        raise AssertionError("the image was parsed a second time")
+
+    monkeypatch.setattr(linux_offline, "iso_index", no_second_parse)
+    given = tmp_path / "given.squashfs"
+    linux_offline.extract_iso_file(
+        debian_iso, "live/filesystem.squashfs", given, index=index
+    )
+    assert given.read_bytes() == b"SQUASHFS-CONTENT"
+
+
+def test_run_parses_the_iso_only_once(orchestration, monkeypatch):
+    calls: list[str] = []
+    seen_index: list[object] = []
+    monkeypatch.setattr(
+        linux_offline,
+        "iso_index",
+        lambda iso: calls.append(iso) or {"casper/filesystem.squashfs": (20, 4096)},
+    )
+    monkeypatch.setattr(
+        linux_offline,
+        "extract_iso_file",
+        lambda iso, entry, dest, on_chunk=None, index=None: seen_index.append(index),
+    )
+    run_collecting(orchestration)
+    assert len(calls) == 1
+    assert seen_index
+    assert seen_index[0] is not None
+
+
+def test_run_never_reports_an_empty_message(orchestration):
+    _, events = run_collecting(orchestration)
+    assert all(text for _, text in events)
+
+
+def test_run_forwards_the_grub_output(orchestration, monkeypatch):
+    backend = orchestration["backend"]
+    forwarded_for: list[str] = []
+
+    def run_command(argv, stdin=None, forward=None):
+        if forward is not None:
+            forwarded_for.append(argv[2])
+            forward(None, f"{argv[2]}: ok")
+        orchestration["commands"].append((tuple(argv), stdin))
+        if "grub-install" in argv:
+            boot = os.path.join(argv[1], "boot", "efi", "EFI", "BOOT")
+            os.makedirs(boot, exist_ok=True)
+            open(os.path.join(boot, "BOOTX64.EFI"), "wb").close()
+
+    monkeypatch.setattr(backend, "_run_command", run_command)
+    _, events = run_collecting(orchestration)
+    assert "grub-install" in forwarded_for
+    assert "grub-mkconfig" in forwarded_for
+    assert (None, "grub-install: ok") in events
+
+
+def test_run_writes_a_generic_initramfs_configuration(orchestration):
+    run_collecting(orchestration)
+    root = under(orchestration["work"], "root")
+    written = orchestration["written"]
+    assert "MODULES=most" in written[under(root, linux_offline.INITRAMFS_TOOLS_CONF)]
+    assert 'hostonly="no"' in written[under(root, linux_offline.DRACUT_CONF)]
+
+
+def test_the_initramfs_configuration_is_written_before_the_live_cleanup(
+    orchestration, monkeypatch
+):
+    backend = orchestration["backend"]
+    seen_when_purging: list[bool] = []
+    original = backend._run_command
+    root = under(orchestration["work"], "root")
+
+    def run_command(argv, stdin=None, forward=None):
+        if "apt-get purge" in " ".join(argv):
+            seen_when_purging.append(
+                under(root, linux_offline.INITRAMFS_TOOLS_CONF) in orchestration["written"]
+            )
+        original(argv, stdin, forward)
+
+    monkeypatch.setattr(backend, "_run_command", run_command)
+    run_collecting(orchestration)
+    assert seen_when_purging == [True]
+
+
+def test_run_removes_the_shim_fallback_and_says_so(orchestration, monkeypatch):
+    backend = orchestration["backend"]
+    leftovers: list[list[str]] = []
+    original = backend._check_removable_loader
+
+    def check(esp, progress):
+        original(esp, progress)
+        leftovers.append(sorted(os.listdir(os.path.join(esp, "EFI", "BOOT"))))
+
+    monkeypatch.setattr(backend, "_check_removable_loader", check)
+    _, events = run_collecting(orchestration)
+    assert leftovers == [["BOOTX64.EFI"]]
+    assert any("fbx64.efi" in text for _, text in events)
+
+
+def test_check_removable_loader_refuses_a_missing_loader(tmp_path):
+    backend = LinuxOfflineBackend()
+    with pytest.raises(BackendError, match=r"BOOTX64\.EFI"):
+        backend._check_removable_loader(str(tmp_path), lambda p, m: None)
+
+
+def test_check_removable_loader_removes_fbx64_and_keeps_the_rest(tmp_path):
+    backend = LinuxOfflineBackend()
+    boot = tmp_path / "EFI" / "BOOT"
+    boot.mkdir(parents=True)
+    (boot / "BOOTX64.EFI").write_bytes(b"shim")
+    (boot / "grubx64.efi").write_bytes(b"grub")
+    (boot / "fbx64.efi").write_bytes(b"fallback")
+    messages: list[str] = []
+    backend._check_removable_loader(str(tmp_path), lambda p, m: messages.append(m))
+    assert not (boot / "fbx64.efi").exists()
+    assert (boot / "BOOTX64.EFI").exists()
+    assert (boot / "grubx64.efi").exists()
+    assert any("fbx64.efi" in m for m in messages)
+
+
+def test_run_uses_secure_boot_when_the_image_is_signed(orchestration, monkeypatch):
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    _, events = run_collecting(orchestration)
+    grub = next(c for c, _ in orchestration["commands"] if "grub-install" in c)
+    assert "--uefi-secure-boot" in grub
+    assert any("con Secure Boot" in text for _, text in events)
+
+
+def test_run_says_when_secure_boot_is_not_possible(orchestration, monkeypatch):
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: False)
+    _, events = run_collecting(orchestration)
+    grub = next(c for c, _ in orchestration["commands"] if "grub-install" in c)
+    assert "--uefi-secure-boot" not in grub
+    assert any("senza Secure Boot" in text for _, text in events)

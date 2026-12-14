@@ -607,6 +607,11 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
 
     monkeypatch.setattr(backend, "_run_command", run_command)
     monkeypatch.setattr(backend, "_write_file", write_file)
+    # Creating a symlink needs Developer Mode or an administrator on Windows;
+    # the real wrapper has its own test below.
+    monkeypatch.setattr(
+        backend, "_symlink", lambda target, link: written.__setitem__(link, f"-> {target}")
+    )
     monkeypatch.setattr(backend, "_expand_squashfs", expand)
     monkeypatch.setattr(backend, "_mount", mount)
     monkeypatch.setattr(backend, "_unmount", unmount)
@@ -959,6 +964,8 @@ def test_blkid_uuid_raises_when_the_device_has_no_uuid(monkeypatch):
 
 
 def test_write_file_and_symlink_are_real_operations(tmp_path):
+    if os.name == "nt" and not _can_symlink(tmp_path):
+        pytest.skip("symlinks need Developer Mode or an administrator on Windows")
     backend = LinuxOfflineBackend()
     target = tmp_path / "etc" / "hostname"
     backend._write_file(str(target), "pc\n")
@@ -968,6 +975,16 @@ def test_write_file_and_symlink_are_real_operations(tmp_path):
     assert os.readlink(link) == "/usr/share/zoneinfo/Europe/Rome"
     backend._symlink("/usr/share/zoneinfo/UTC", str(link))
     assert os.readlink(link) == "/usr/share/zoneinfo/UTC"
+
+
+def _can_symlink(directory) -> bool:
+    probe = directory / "symlink-probe"
+    try:
+        os.symlink("target", probe)
+    except OSError:
+        return False
+    probe.unlink()
+    return True
 
 
 def test_iso_index_rejects_multi_extent_records(tmp_path):

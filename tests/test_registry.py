@@ -105,3 +105,26 @@ def test_missing_requirements_leaves_out_the_optional_ones(monkeypatch):
     assert optional, "VM mode should report at least one optional requirement"
     missing = registry.missing_requirements(InstallMode.VM)
     assert all(not r.optional for r in missing)
+
+
+@pytest.mark.parametrize(
+    ("system", "elevated", "mode", "expected"),
+    [
+        ("Linux", True, InstallMode.LINUX_OFFLINE, ""),
+        ("Linux", False, InstallMode.LINUX_OFFLINE, "root"),
+        ("Windows", True, InstallMode.LINUX_OFFLINE, "solo da Linux"),
+        ("Windows", True, InstallMode.WINDOWS_OFFLINE, ""),
+        ("Windows", False, InstallMode.WINDOWS_OFFLINE, "amministratore"),
+        ("Linux", True, InstallMode.WINDOWS_OFFLINE, "solo da Windows"),
+        ("Linux", False, InstallMode.VM, ""),
+    ],
+)
+def test_host_problem_names_what_stops_a_mode(monkeypatch, system, elevated, mode, expected):
+    for module in (linux_offline, windows_offline):
+        monkeypatch.setattr(module.platform, "system", lambda: system)
+        monkeypatch.setattr(module.privileges, "is_elevated", lambda: elevated)
+    problem = registry.host_problem(mode)
+    if expected:
+        assert expected in problem
+    else:
+        assert problem == ""

@@ -19,6 +19,7 @@ FAKE_DISK = Disk(device="/dev/sdz", model="Test Drive", size_gb=64.0, removable=
 def window(qapp, monkeypatch):
     monkeypatch.setattr(gui_app.disks, "list_removable_disks", lambda: [FAKE_DISK])
     monkeypatch.setattr(gui_app.disks, "disks_holding", lambda path: set())
+    monkeypatch.setattr(gui_app.registry, "host_problem", lambda mode: "")
     monkeypatch.setattr(gui_app.privileges, "privilege_hint", lambda: "")
     win = gui_app.MainWindow()
     yield win
@@ -435,3 +436,18 @@ def test_a_failed_save_is_reported(window, tmp_path, monkeypatch):
     window._save_log()
     assert warnings
     assert "Impossibile salvare" in warnings[0]
+
+
+def test_a_mode_this_machine_cannot_run_is_refused_before_confirmation(
+    window, fake_iso, monkeypatch
+):
+    monkeypatch.setattr(
+        gui_app.registry,
+        "host_problem",
+        lambda mode: "solo da Windows" if mode is InstallMode.WINDOWS_OFFLINE else "",
+    )
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.WINDOWS_OFFLINE)
+    fill_offline_form(window, username="Mario")
+    with pytest.raises(BackendError, match="solo da Windows"):
+        window.build_request()

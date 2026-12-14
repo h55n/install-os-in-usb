@@ -564,6 +564,25 @@ def validate_request(request: InstallRequest) -> None:
         raise BackendError("La password non può contenere ritorni a capo.")
 
 
+def host_problem() -> str:
+    """Why this machine cannot run the mode at all; empty when it can.
+
+    Asked before the confirmation dialog, so nobody types the erase word only
+    to be told the mode cannot run here.
+    """
+    if platform.system() != "Linux":
+        return (
+            "La modalità offline Debian/Ubuntu funziona solo da Linux. "
+            "Da Windows usa «Macchina virtuale»."
+        )
+    if not privileges.is_elevated():
+        return (
+            "La modalità offline Debian/Ubuntu scrive il disco direttamente: "
+            "avvia il programma come root (per esempio con sudo)."
+        )
+    return ""
+
+
 def check_requirements() -> list[Requirement]:
     """Report which external dependencies of this backend are available."""
     requirements = [

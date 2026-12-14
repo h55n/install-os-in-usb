@@ -279,6 +279,9 @@ class MainWindow(QMainWindow):
             # The registry owns the message, so it names the mode and the
             # version that will bring it.
             registry.backend_for(mode)
+        problem = registry.host_problem(mode)
+        if problem:
+            raise BackendError(problem)
         if not os.path.isfile(iso):
             raise BackendError(f"File ISO non trovato: {iso}")
         # Both checks run before the confirmation dialog, while nothing has

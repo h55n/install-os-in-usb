@@ -60,6 +60,20 @@ def backend_for(mode: InstallMode) -> object:
     return factory()
 
 
+# Modes that only run on one kind of host, or only with administrator
+# rights, say so here; the others have nothing to check up front.
+_HOST_CHECKS: dict[InstallMode, Callable[[], str]] = {
+    InstallMode.LINUX_OFFLINE: linux_offline.host_problem,
+    InstallMode.WINDOWS_OFFLINE: windows_offline.host_problem,
+}
+
+
+def host_problem(mode: InstallMode) -> str:
+    """Why this machine cannot run ``mode``, or an empty string."""
+    check = _HOST_CHECKS.get(mode)
+    return check() if check else ""
+
+
 def check_requirements(mode: InstallMode) -> list[Requirement]:
     """Report the external dependencies of ``mode``'s engine.
 

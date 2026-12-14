@@ -305,6 +305,26 @@ def check_requirements() -> list[Requirement]:
     return requirements
 
 
+def host_problem() -> str:
+    """Why this machine cannot run the mode at all; empty when it can.
+
+    Asked before the confirmation dialog, so nobody types the erase word only
+    to be told the mode cannot run here.
+    """
+    if platform.system() != "Windows":
+        return (
+            "La modalità offline per Windows per ora funziona solo da Windows. "
+            "Da Linux usa «Macchina virtuale»."
+        )
+    if not privileges.is_elevated():
+        return (
+            "La modalità offline per Windows scrive il disco con diskpart e DISM: "
+            "avvia il programma come amministratore (tasto destro, «Esegui come "
+            "amministratore»)."
+        )
+    return ""
+
+
 def missing_requirements() -> list[Requirement]:
     return [r for r in check_requirements() if not r.found and not r.optional]
 

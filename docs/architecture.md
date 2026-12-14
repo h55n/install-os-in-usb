@@ -181,8 +181,10 @@ these two options, so they are a stable interface:
   lines ending in `OK` and exits 0; on any failure it prints the traceback and
   `self-test FALLITO` and exits 1. Nothing touches a disk.
 
-A windowed Windows build has no console: started from a terminal, `sys.stdout`
-is `None` and both options print nothing, so the exit code is what shows.
+A windowed Windows build has no console. Started straight from a terminal,
+`sys.stdout` is `None` and both options print nothing; with the output redirected
+to a file or a pipe they print as usual, which is how the Windows workflow reads
+`--version`. Either way the exit code tells the result.
 
 **Package workflows.** Each package has its own GitHub Actions workflow, with the
 same shape:

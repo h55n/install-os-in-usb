@@ -33,8 +33,8 @@ release version, for example `0.4.0`:
 |---|---|---|
 | Windows installer | Windows 10/11, 64-bit | `install-os-in-usb-<ver>-setup.exe` |
 | Windows portable | Windows 10/11, 64-bit, nothing to install | `install-os-in-usb-<ver>-windows-x64.zip` |
-| AppImage | Most 64-bit (x86_64) Linux distributions | `install-os-in-usb-<ver>-x86_64.AppImage` |
-| Debian package | Ubuntu 24.04+ and Debian 13 | `install-os-in-usb_<ver>_all.deb` |
+| AppImage | 64-bit (x86_64) Linux with glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 or newer | `install-os-in-usb-<ver>-x86_64.AppImage` |
+| Debian package | Debian 13 and Ubuntu 26.04 or newer | `install-os-in-usb_<ver>_all.deb` |
 
 The packages contain the program, not the system tools it drives: QEMU, the UEFI
 firmware and the partitioning tools come from your system, as listed under
@@ -67,11 +67,16 @@ chmod +x install-os-in-usb-<ver>-x86_64.AppImage
   `sudo apt install qemu-system-x86 ovmf` (plus `swtpm` for Windows 11) for VM mode,
   `sudo apt install parted dosfstools e2fsprogs squashfs-tools util-linux udev` for
   offline Debian/Ubuntu mode.
+- On an X11 session the window also needs `libxcb-cursor0`, which a stock
+  Ubuntu 22.04 lacks: `sudo apt install libxcb-cursor0`.
 - Offline Debian/Ubuntu mode needs root:
   `sudo -E ./install-os-in-usb-<ver>-x86_64.AppImage`. Started without root, the
   program shows that command with the file's actual path.
 
-**Debian package** (`_all.deb`, Ubuntu 24.04+ and Debian 13)
+**Debian package** (`_all.deb`, Debian 13 and Ubuntu 26.04 or newer)
+
+Ubuntu 24.04 has no PySide6 packages, so the `.deb` cannot install there: use the
+AppImage.
 
 ```bash
 sudo apt install ./install-os-in-usb_<ver>_all.deb
@@ -87,7 +92,10 @@ sudo apt install ./install-os-in-usb_<ver>_all.deb
 `install-os-in-usb --self-test` checks that the build works: it loads every module,
 checks each mode's requirements and builds the window without showing it, ending in
 `OK`. With the AppImage, run the file itself with those options. The Windows
-executable has no console, so they print nothing there. On every system the
+executable has no console window, so it prints only when its output goes to a file:
+from an administrator terminal, run
+`& "C:\Program Files\Install OS in USB\install-os-in-usb.exe" --self-test > self-test.txt`
+and open `self-test.txt`. On every system the
 **Salva registro…** button saves the log with the version, the system and the
 selected mode's requirements at the top.
 

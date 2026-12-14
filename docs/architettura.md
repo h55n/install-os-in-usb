@@ -188,8 +188,10 @@ con queste due opzioni, che quindi sono un'interfaccia stabile:
   qualche riga che finisce con `OK` ed esce con 0; a qualsiasi errore stampa il
   traceback e `self-test FALLITO` ed esce con 1. Non tocca nessun disco.
 
-Una build per Windows senza console, avviata da un terminale, ha `sys.stdout` a
-`None`: le due opzioni non stampano niente e conta il codice di uscita.
+Una build per Windows non ha console. Avviata direttamente da un terminale ha
+`sys.stdout` a `None` e le due opzioni non stampano niente; con l'uscita rediretta
+in un file o in una pipe stampano normalmente, ed è così che il workflow per
+Windows legge `--version`. In ogni caso il risultato è nel codice di uscita.
 
 **I workflow dei pacchetti.** Ogni pacchetto ha il suo workflow di GitHub Actions,
 con la stessa forma:

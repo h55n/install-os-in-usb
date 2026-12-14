@@ -19,11 +19,11 @@ v0.4 is about packages: nobody should need Python or pip to use the program.
   program to unpack anywhere. Both always start as administrator. QEMU for Windows is
   not bundled; the installer links to it. The executable is not code-signed yet, so
   SmartScreen warns on the first start (**More info**, then **Run anyway**).
-- **AppImage** ([#16](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16)): `install-os-in-usb-<ver>-x86_64.AppImage`, for most 64-bit
-  Linux distributions. QEMU, the UEFI firmware and the partitioning tools still come
+- **AppImage** ([#16](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16)): `install-os-in-usb-<ver>-x86_64.AppImage`, for 64-bit
+  Linux with glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Fedora 35 and later). QEMU, the UEFI firmware and the partitioning tools still come
   from the distribution.
-- **Debian package** ([#16](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16)): `install-os-in-usb_<ver>_all.deb` for Ubuntu 24.04+ and
-  Debian 13; `sudo apt install ./install-os-in-usb_<ver>_all.deb` pulls in the
+- **Debian package** ([#16](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16)): `install-os-in-usb_<ver>_all.deb` for Debian 13 and
+  Ubuntu 26.04 or newer (Ubuntu 24.04 has no PySide6 packages); `sudo apt install ./install-os-in-usb_<ver>_all.deb` pulls in the
   dependencies.
 - Every package is built and smoke-tested (`--version`, `--self-test`) on each pull
   request that touches the code or the packaging, and attached to the GitHub release

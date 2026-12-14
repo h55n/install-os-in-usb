@@ -1,0 +1,124 @@
+name: Package (Linux AppImage)
+
+# The AppImage is built on every pull request that changes what goes into it,
+# so a package that no longer starts is caught before merge rather than on
+# release day. On a published release the same build is attached to it.
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "packaging/**"
+      - "pyproject.toml"
+      - ".github/workflows/package-linux-appimage.yml"
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Read the package version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      # Kept out of the build job: Ubuntu 22.04's own Python is 3.10, which
+      # has no tomllib, and setup-python would put its own lib folder on
+      # LD_LIBRARY_PATH for the smoke test below.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - id: read
+        run: |
+          version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The tag and the version in the package have to agree, as for PyPI:
+      # an AppImage named 0.3.0 attached to the v0.4.0 release would hand
+      # people the wrong program under the right title.
+      - name: Check the tag matches the package version
+        if: github.event_name == 'release'
+        env:
+          PACKAGE_VERSION: ${{ steps.read.outputs.version }}
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          echo "tag=$tag package=$PACKAGE_VERSION"
+          if [ "$tag" != "$PACKAGE_VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $PACKAGE_VERSION"
+            exit 1
+          fi
+
+  appimage:
+    name: Build and smoke-test the AppImage
+    needs: version
+    # The oldest Ubuntu the AppImage supports (the PySide6 wheels need glibc
+    # 2.34; 22.04 has 2.35), so the smoke test proves it starts there and not
+    # only on a current system.
+    runs-on: ubuntu-22.04
+    env:
+      PACKAGE_VERSION: ${{ needs.version.outputs.version }}
+      PACKAGE: dist/install-os-in-usb-${{ needs.version.outputs.version }}-x86_64.AppImage
+    steps:
+      - uses: actions/checkout@v4
+
+      # The AppImage relies on the desktop's graphics libraries like any
+      # other; the runner image does not ship all of those PySide6 loads.
+      - name: Install Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libdbus-1-3 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+
+      - name: Build the AppImage
+        run: bash packaging/linux/appimage/build-appimage.sh dist
+
+      # The finished file is what gets tested, not the AppDir it came from.
+      # FUSE cannot be relied on in CI, so the AppImage unpacks itself to a
+      # temporary folder instead of mounting. The self-test runs a second time as root
+      # through sudo -E, the way offline Linux mode has to be started.
+      - name: Smoke-test the AppImage
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          printed=$("./$PACKAGE" --appimage-extract-and-run --version)
+          echo "$printed"
+          if [ "$printed" != "install-os-in-usb $PACKAGE_VERSION" ]; then
+            echo "::error::--version printed '$printed', expected 'install-os-in-usb $PACKAGE_VERSION'"
+            exit 1
+          fi
+          "./$PACKAGE" --appimage-extract-and-run --self-test
+          sudo -E "./$PACKAGE" --appimage-extract-and-run --self-test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: ${{ env.PACKAGE }}
+          if-no-files-found: error
+
+  release:
+    name: Attach the AppImage to the release
+    needs: appimage
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    # The only job that can write to the repository, and it runs no code
+    # from it: it just uploads the file the build job tested.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage
+          path: dist/
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/*.AppImage --clobber

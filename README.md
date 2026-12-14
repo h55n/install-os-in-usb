@@ -59,7 +59,21 @@ drive directly:
 - **Linux host** (Ubuntu 22.04+ / Debian 12+): Python 3.11+, `qemu-system-x86`, `ovmf`, `squashfs-tools`, `parted`, `polkit`, `udisks2`. Optional: `swtpm` for Windows 11.
 - **Windows 11 host**: Python 3.11+, run as administrator. VM mode needs QEMU for Windows; offline Windows mode only uses tools Windows already has (`diskpart`, `DISM`, `bcdboot`).
 
-## Installation (development)
+## Installation
+
+```bash
+pip install install-os-in-usb
+install-os-in-usb                # or: python -m install_os_in_usb
+```
+
+[![PyPI](https://img.shields.io/pypi/v/install-os-in-usb)](https://pypi.org/project/install-os-in-usb/)
+
+This installs the program, **not** the system tools it drives. QEMU, the UEFI
+firmware and the rest of the list above still have to be installed separately;
+the **Controlla requisiti** button tells you what is missing. Self-contained
+packages — an AppImage, a `.deb` and a Windows installer — arrive with v0.4.
+
+## Installation (from source, for development)
 
 ```bash
 git clone https://github.com/hackinglabs-stack/install-os-in-usb.git

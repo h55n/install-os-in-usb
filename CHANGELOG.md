@@ -48,6 +48,10 @@ drives and data you can afford to lose, and please
   Windows the boot and system disks); the drive the ISO is stored on is refused; and
   right before erasing, every backend reads the drive again and stops if the device
   now names a different drive.
+- **The package is on PyPI**: `pip install install-os-in-usb`. It installs the
+  program, not the system tools it drives — QEMU, the UEFI firmware and the rest
+  still have to be installed separately, and the self-contained packages arrive
+  with v0.4.
 
 ### Changed
 
@@ -70,9 +74,11 @@ drives and data you can afford to lose, and please
   absolute so the PyPI page renders them, the Python versions and the changelog,
   documentation and source URLs are declared, and the distributions pass
   `twine check --strict`. A `Publish to PyPI` workflow uploads them through Trusted
-  Publishing when a release is published, with no API token stored anywhere; it
-  refuses to publish when the tag and the version in `pyproject.toml` disagree, and
-  it can be run by hand against TestPyPI first.
+  Publishing, with no API token stored anywhere; it refuses to publish when the tag
+  and the version in `pyproject.toml` disagree, and it can be run by hand against
+  TestPyPI first. Publishing on PyPI is on hold until v0.4 brings the AppImage, the
+  `.deb` and the Windows installer, so the workflow is manual for now and nothing
+  fires when a release is published.
 
 ### Fixed
 

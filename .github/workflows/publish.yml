@@ -1,12 +1,17 @@
 name: Publish to PyPI
 
-# Publishing happens only when a release is published on GitHub, never on a
-# push: a version that is on PyPI cannot be replaced or re-uploaded, so the
-# trigger has to be a deliberate act rather than a side effect of merging.
+# Manual only, for now. Publishing on PyPI is on hold until v0.4 brings the
+# AppImage, the .deb and the Windows installer, so nothing here may fire by
+# itself: a release published while PyPI is unconfigured would hang a failed
+# job off that release for no reason.
+#
+# To turn it back on, uncomment the three lines below. A version that is on
+# PyPI cannot be replaced or re-uploaded, so the trigger stays a deliberate
+# act either way, never a side effect of merging.
+#
+#  release:
+#    types: [published]
 on:
-  release:
-    types: [published]
-  # Lets a maintainer rehearse the whole thing against TestPyPI first.
   workflow_dispatch:
     inputs:
       target:
@@ -38,6 +43,8 @@ jobs:
       # The tag and the version in the package have to agree. Publishing
       # v0.2.0 from a tree that says 0.3.0 would put the wrong thing on PyPI
       # under a name nobody can take back.
+      # Kept for when the release trigger is turned back on; harmless while the
+      # workflow is manual, because GITHUB_REF_NAME is then a branch name.
       - name: Check the tag matches the package version
         if: github.event_name == 'release'
         run: |

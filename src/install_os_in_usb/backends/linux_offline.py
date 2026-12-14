@@ -629,10 +629,8 @@ class LinuxOfflineBackend:
         for command in mkfs_commands(esp_device, root_device):
             self._run_command(command)
 
-        progress(15, "Montaggio delle partizioni…")
+        progress(15, "Montaggio della partizione di sistema…")
         self._mount(root_device, root, "ext4")
-        os.makedirs(os.path.join(root, ESP_MOUNT.lstrip("/")), exist_ok=True)
-        self._mount(esp_device, os.path.join(root, ESP_MOUNT.lstrip("/")), "vfat")
 
         progress(18, f"Estrazione di {squashfs} dalla ISO…")
         squashfs_file = os.path.join(self._workdir, "filesystem.squashfs")
@@ -646,6 +644,19 @@ class LinuxOfflineBackend:
 
         progress(20, "Estrazione del sistema sulla chiavetta…")
         self._expand_squashfs(squashfs_file, root, progress)
+
+        # The ESP is mounted only now, on purpose.  Mounting it before the
+        # extraction would leave a FAT32 filesystem inside the tree that
+        # unsquashfs is about to unpack into: if the squashfs carries a
+        # /boot/efi entry, unsquashfs tries to apply its ownership and
+        # permissions to vfat, which cannot hold them, counts that as an error
+        # and can exit non-zero - at around 70%, with the drive already wiped,
+        # partitioned and formatted.  This is also the order the distribution
+        # installers use.
+        progress(70, "Montaggio della partizione di avvio (ESP)…")
+        esp_mountpoint = os.path.join(root, ESP_MOUNT.lstrip("/"))
+        os.makedirs(esp_mountpoint, exist_ok=True)
+        self._mount(esp_device, esp_mountpoint, "vfat")
 
         progress(72, "Configurazione del sistema…")
         self._configure(root, root_device, esp_device, request.user, progress)

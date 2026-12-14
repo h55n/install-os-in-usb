@@ -270,6 +270,17 @@ def test_localtime_target_is_a_zoneinfo_path():
 # Chroot command lists
 # ----------------------------------------------------------------------
 ROOT = "/mnt/target"
+
+
+def under(base: str, suffix: str) -> str:
+    """Join a path exactly the way the backend does.
+
+    The backend builds every path with ``os.path.join``, which uses a
+    backslash on Windows.  Writing the expectations with a forward slash made
+    seven of these tests fail on the Windows CI job even though the backend
+    itself only ever runs on Linux.
+    """
+    return os.path.join(base, suffix)
 SETTINGS = UserSettings(
     full_name="Mario Rossi", username="mario", password="segreta",
     hostname="pc-mario", locale="it_IT.UTF-8", timezone="Europe/Rome",
@@ -311,10 +322,10 @@ def test_chroot_mounts_bind_the_pseudo_filesystems():
     mounts = chroot_mounts(ROOT)
     targets = [target for _, target, _, _ in mounts]
     assert targets == [
-        f"{ROOT}/dev",
-        f"{ROOT}/dev/pts",
-        f"{ROOT}/proc",
-        f"{ROOT}/sys",
+        under(ROOT, "dev"),
+        under(ROOT, "dev/pts"),
+        under(ROOT, "proc"),
+        under(ROOT, "sys"),
     ]
     assert mounts[0][3] == "bind"
     assert mounts[2][2] == "proc"
@@ -553,19 +564,47 @@ def test_run_partitions_formats_and_mounts_the_drive(orchestration):
     assert any("mklabel gpt" in line for line in argv)
     assert any("mkfs.vfat" in line for line in argv)
     assert any("mkfs.ext4" in line for line in argv)
-    assert f"mount /dev/sdz2 {orchestration['work']}/root" in argv
-    assert f"mount /dev/sdz1 {orchestration['work']}/root/boot/efi" in argv
+    root = under(orchestration["work"], "root")
+    assert f"mount /dev/sdz2 {root}" in argv
+    assert f"mount /dev/sdz1 {under(root, 'boot/efi')}" in argv
+
+
+def test_run_mounts_the_esp_only_after_the_system_is_extracted(orchestration, monkeypatch):
+    """The ESP must not be inside the tree unsquashfs unpacks into.
+
+    A FAT32 filesystem cannot hold Unix ownership or permissions.  If the
+    squashfs carries a /boot/efi entry and the ESP is already mounted there,
+    unsquashfs counts the failed chown as an error and can exit non-zero - at
+    around 70%, with the drive already wiped, partitioned and formatted.
+    """
+    backend = orchestration["backend"]
+    mounts_during_extraction: list[list[str]] = []
+    stub = backend._expand_squashfs
+
+    def expand(squashfs, root, progress):
+        mounts_during_extraction.append(list(backend._mounts))
+        return stub(squashfs, root, progress)
+
+    monkeypatch.setattr(backend, "_expand_squashfs", expand)
+    run_collecting(orchestration)
+
+    root = under(orchestration["work"], "root")
+    # Only the root partition is mounted while the extraction runs.
+    assert mounts_during_extraction == [[root]]
+    # The ESP is mounted afterwards, and unmounted again at the end.
+    assert under(root, "boot/efi") in orchestration["unmounted"]
 
 
 def test_run_extracts_the_detected_squashfs(orchestration):
     run_collecting(orchestration)
-    assert orchestration["expanded"] == [f"{orchestration['work']}/filesystem.squashfs"]
+    assert orchestration["expanded"] == [under(orchestration["work"], "filesystem.squashfs")]
 
 
 def test_run_configures_the_system_and_the_bootloader(orchestration):
     run_collecting(orchestration)
     argv = [command for command, _ in orchestration["commands"]]
-    assert ("chroot", f"{orchestration['work']}/root", "useradd", "-m", "-s", "/bin/bash",
+    root = under(orchestration["work"], "root")
+    assert ("chroot", root, "useradd", "-m", "-s", "/bin/bash",
             "-c", "Mario Rossi", "mario") in argv
     grub = next(command for command in argv if "grub-install" in command)
     assert "--removable" in grub
@@ -578,7 +617,8 @@ def test_run_configures_the_system_and_the_bootloader(orchestration):
 
 def test_run_writes_an_fstab_with_uuids(orchestration):
     run_collecting(orchestration)
-    fstab = orchestration["written"][f"{orchestration['work']}/root/etc/fstab"]
+    root = under(orchestration["work"], "root")
+    fstab = orchestration["written"][under(root, "etc/fstab")]
     assert "UUID=ROOT-UUID  /" in fstab
     assert "UUID=ESP-UUID  /boot/efi" in fstab
     assert "/dev/sdz" not in fstab
@@ -593,13 +633,13 @@ def test_run_reports_monotonic_progress_ending_at_100(orchestration):
 
 def test_run_unmounts_everything_in_reverse_order(orchestration):
     run_collecting(orchestration)
-    root = f"{orchestration['work']}/root"
+    root = under(orchestration["work"], "root")
     assert orchestration["unmounted"] == [
-        f"{root}/sys",
-        f"{root}/proc",
-        f"{root}/dev/pts",
-        f"{root}/dev",
-        f"{root}/boot/efi",
+        under(root, "sys"),
+        under(root, "proc"),
+        under(root, "dev/pts"),
+        under(root, "dev"),
+        under(root, "boot/efi"),
         root,
     ]
     assert not orchestration["work"].exists()
@@ -903,7 +943,8 @@ def test_live_cleanup_keeps_target_user_even_if_named_ubuntu():
 
 def test_run_resets_machine_id_and_syncs_before_restore(orchestration):
     run_collecting(orchestration)
-    assert orchestration["written"][f"{orchestration['work']}/root/etc/machine-id"] == ""
+    root = under(orchestration["work"], "root")
+    assert orchestration["written"][under(root, "etc/machine-id")] == ""
     assert len(orchestration["synced"]) >= 2
 
 

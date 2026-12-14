@@ -46,6 +46,17 @@ def test_an_empty_system_shows_a_placeholder(empty_window):
     assert empty_window.selected_disk() is None
 
 
+def test_the_window_says_it_is_a_beta_before_anything_else(window):
+    # The program erases a drive: the user has to know what they are trusting
+    # it with before they pick one, not afterwards in a README.
+    text = window.beta_banner.text()
+    assert "BETA" in text
+    assert gui_app.__version__ in text
+    assert "hardware reale" in text
+    assert window.beta_banner.isVisibleTo(window) is True
+    assert "BETA" in window.windowTitle()
+
+
 def test_vm_mode_is_the_default(window):
     assert window.mode_combo.currentData() == InstallMode.VM.value
 
@@ -74,11 +85,100 @@ def test_build_request_needs_a_drive(empty_window, fake_iso):
         empty_window.build_request()
 
 
-def test_build_request_rejects_the_unfinished_modes(window, fake_iso):
+def select_mode(window, mode: InstallMode) -> None:
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData(mode.value))
+
+
+def fill_offline_form(window, **overrides) -> None:
+    """Fill the account form with values that pass validation."""
+    values = {
+        "full_name": "Mario Rossi",
+        "username": "mario",
+        "password": "segreta",
+        "hostname": "chiavetta",
+    }
+    values.update(overrides)
+    window.full_name_edit.setText(values["full_name"])
+    window.username_edit.setText(values["username"])
+    window.password_edit.setText(values["password"])
+    window.hostname_edit.setText(values["hostname"])
+
+
+def test_build_request_rejects_the_mode_that_has_no_engine(window, fake_iso):
     window.iso_edit.setText(fake_iso)
-    window.mode_combo.setCurrentIndex(1)
-    with pytest.raises(BackendError, match="non è ancora disponibile"):
+    select_mode(window, InstallMode.WINDOWS_OFFLINE)
+    with pytest.raises(BackendError, match="non è ancora pronta"):
         window.build_request()
+
+
+# ----------------------------------------------------------------------
+# Offline Debian/Ubuntu mode (#14)
+# ----------------------------------------------------------------------
+def test_the_account_form_is_hidden_in_vm_mode(window):
+    # The distribution's own installer asks these questions itself, so showing
+    # the form here would be a lie about which answer wins.
+    assert window.user_box.isVisibleTo(window) is False
+    assert window.advanced_box.isVisibleTo(window) is True
+
+
+def test_the_account_form_appears_in_offline_mode(window):
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    assert window.user_box.isVisibleTo(window) is True
+    # Memory and CPU count belong to the virtual machine, which is not used.
+    assert window.advanced_box.isVisibleTo(window) is False
+
+
+def test_offline_mode_builds_a_request_with_the_account(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    fill_offline_form(window)
+    window.locale_combo.setCurrentText("en_GB.UTF-8")
+    window.timezone_combo.setCurrentText("Europe/London")
+    request = window.build_request()
+    assert request.mode is InstallMode.LINUX_OFFLINE
+    assert request.user.username == "mario"
+    assert request.user.full_name == "Mario Rossi"
+    assert request.user.password == "segreta"
+    assert request.user.hostname == "chiavetta"
+    assert request.user.locale == "en_GB.UTF-8"
+    assert request.user.timezone == "Europe/London"
+
+
+def test_offline_mode_needs_a_username(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    fill_offline_form(window, username="")
+    with pytest.raises(BackendError, match="nome utente"):
+        window.build_request()
+
+
+def test_offline_mode_needs_a_password(window, fake_iso):
+    # useradd with no password leaves the account locked, so the drive would
+    # boot to a login nobody can get through.
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    fill_offline_form(window, password="")
+    with pytest.raises(BackendError, match="password"):
+        window.build_request()
+
+
+def test_vm_mode_ignores_the_account_form(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    fill_offline_form(window)
+    select_mode(window, InstallMode.VM)
+    request = window.build_request()
+    assert request.user.username == ""
+    assert request.user.password == ""
+
+
+def test_the_password_is_hidden_until_the_user_asks(window):
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    assert window.password_edit.echoMode() == gui_app.QLineEdit.EchoMode.Password
+    window.show_password_check.setChecked(True)
+    assert window.password_edit.echoMode() == gui_app.QLineEdit.EchoMode.Normal
+    window.show_password_check.setChecked(False)
+    assert window.password_edit.echoMode() == gui_app.QLineEdit.EchoMode.Password
 
 
 def test_build_request_collects_the_form(window, fake_iso):

@@ -22,9 +22,10 @@
 | `core/privileges.py` | Elevazione dei privilegi: `pkexec`/`sudo` su Linux, UAC su Windows. |
 | `core/unmount.py` | Libera il disco di destinazione prima della scrittura. |
 | `backends/base.py` | Tipi comuni a tutti i backend: richiesta, impostazioni, errori. |
+| `backends/registry.py` | Quale motore serve quale modalità, e i requisiti di quella modalità. L'interfaccia chiede qui invece di importare i backend uno per uno. |
 | `backends/vm.py` | Il motore QEMU (v0.1). |
 | `backends/linux_offline.py` | Motore offline Debian/Ubuntu (v0.2): GPT, unsquashfs, chroot, GRUB UEFI rimovibile. |
-| `backends/windows_offline.py` | Previsto per la v0.3. |
+| `backends/windows_offline.py` | Previsto per la v0.3. Il registro elenca già la modalità, senza motore, così l'interfaccia può dirlo con garbo. |
 
 I backend non toccano mai Qt e l'interfaccia non lancia mai un sottoprocesso:
 tutto passa attraverso `InstallRequest` e la funzione di avanzamento, così in

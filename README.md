@@ -11,11 +11,17 @@
 Install a complete operating system (Windows or Linux) on an external USB drive
 starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical interface.
 
-> **Status:** pre-alpha. VM mode (v0.1) is implemented, with an optional emulated
-> TPM 2.0 and Secure Boot for Windows 11, and needs testing on real hardware. The
-> offline Debian/Ubuntu mode (v0.2) is in review; the offline Windows mode is not
-> written yet. Treat every run as experimental and never point it at a drive whose
-> contents matter.
+> ## ⚠ BETA — v0.2.0, under development and testing
+>
+> **This program erases the drive you point it at, and it has not yet been run on
+> real hardware by anyone.** Use it only with drives and data you can afford to
+> lose, and keep a backup. Every run is a test; if something goes wrong, please
+> [tell us about it](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1)
+> — that is exactly what this stage is for.
+>
+> What works today: **VM mode** (any ISO, with optional emulated TPM 2.0 and Secure
+> Boot for Windows 11) and **offline Debian/Ubuntu mode** (no virtual machine).
+> The offline Windows mode is not written yet; it arrives with v0.3.
 
 ## Goal
 
@@ -29,9 +35,13 @@ starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical in
 
 > Demo images rendered from the interface with simulated data.
 
-| Start: pick ISO and drive | Installation in progress (VM mode) | Installation finished (offline mode) |
-|---|---|---|
-| ![Start](docs/img/anteprima-1-avvio.png) | ![Installing](docs/img/anteprima-2-installazione.png) | ![Finished](docs/img/anteprima-3-completata.png) |
+| Start: pick ISO and drive | Installation in progress (VM mode) |
+|---|---|
+| ![Start](docs/img/anteprima-1-avvio.png) | ![Installing](docs/img/anteprima-2-installazione.png) |
+
+| Installation finished | Offline Debian/Ubuntu mode: the account to create |
+|---|---|
+| ![Finished](docs/img/anteprima-3-completata.png) | ![Offline mode](docs/img/anteprima-4-offline.png) |
 
 ## How it works
 
@@ -40,7 +50,7 @@ Two modes, one that works for every system and one optimised per distribution:
 | Mode | Supported systems | How |
 |---|---|---|
 | **VM** (generic engine) | Any ISO | Runs the native installer inside QEMU, with the USB drive passed through as a raw physical disk. The installation happens inside the program's window. |
-| **Offline** (fast) | Debian/Ubuntu, then Windows | Extracts the system from the ISO straight onto the drive and configures user, language and bootloader without a virtual machine. |
+| **Offline** (fast) | Debian/Ubuntu (Windows in v0.3) | Extracts the system from the ISO straight onto the drive and configures user, language and bootloader without a virtual machine. Pick the mode, fill in the account form, and the drive is written directly. |
 
 ## Requirements
 
@@ -73,7 +83,7 @@ tests/                 # automated tests
 ## Roadmap
 
 - [x] **v0.1** – GUI, USB drive detection, ISO selection, installation via QEMU (any OS), optional TPM 2.0 and Secure Boot — [polish in progress](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/5)
-- [ ] **[v0.2](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/1)** – Offline mode for Debian/Ubuntu with user creation
+- [x] **v0.2** – Offline mode for Debian/Ubuntu with user creation, reachable from the interface
 - [ ] **[v0.3](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/2)** – Offline mode for Windows 11 (wimlib + boot files + unattend.xml)
 - [ ] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Packages: AppImage/.deb for Linux, installer for Windows
 - [ ] **[v0.5](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/4)** – Interface internationalisation (Italian and English) and visual redesign
@@ -97,6 +107,28 @@ TPM automatically. For Secure Boot, tick **Secure Boot** in the advanced options
 the virtual machine then uses a Secure-Boot-capable UEFI firmware (Debian/Ubuntu:
 `sudo apt install ovmf`). With both in place, Windows 11 installs without the
 `Shift+F10` registry bypass; without them, the bypass still works.
+
+## Using offline Debian/Ubuntu mode
+
+Faster than VM mode, because nothing is emulated: the live system inside the ISO
+is written straight onto the drive. **Linux host only**, and it needs root.
+
+1. Install the tools: `sudo apt install parted dosfstools e2fsprogs squashfs-tools util-linux udev`
+2. Start the program and pick **Offline Debian/Ubuntu (senza macchina virtuale)**
+   in the mode box. The account form replaces the virtual machine options.
+3. Fill in the name, user name, password, computer name, system language and time
+   zone. These are what the installed system will have — nothing asks again later,
+   because there is no installer to ask. A password is required: without one the
+   account is created locked and nobody can log in.
+4. Pick the ISO (a Debian or Ubuntu **live** image, the kind that contains
+   `casper/filesystem.squashfs` or `live/filesystem.squashfs`) and the drive, then
+   press **Avvia installazione** and type the confirmation word.
+5. The drive is partitioned (GPT: an ESP plus an ext4 root), the system is
+   extracted, the live layer is removed and a removable UEFI GRUB is installed, so
+   the drive boots on machines it has never seen.
+
+Pressing **Controlla requisiti** reports this mode's own tools, not QEMU's: the
+check follows whichever mode is selected.
 
 ## Warnings
 
@@ -122,9 +154,10 @@ Contributions are welcome, from a one-line fix to a whole backend.
 | You know… | Good place to start |
 |---|---|
 | Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) |
-| Python | [Refuse drives that are too small](https://github.com/hackinglabs-stack/install-os-in-usb/issues/3) · [Save-log button](https://github.com/hackinglabs-stack/install-os-in-usb/issues/4) · [swtpm fallback](https://github.com/hackinglabs-stack/install-os-in-usb/issues/8) · [Give the drive back on cancel](https://github.com/hackinglabs-stack/install-os-in-usb/issues/9) |
-| Qt / PySide6 | [Offline mode in the interface](https://github.com/hackinglabs-stack/install-os-in-usb/issues/14) · [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
+| Python | [Refuse drives that are too small](https://github.com/hackinglabs-stack/install-os-in-usb/issues/3) · [swtpm fallback](https://github.com/hackinglabs-stack/install-os-in-usb/issues/8) · [Give the drive back on cancel](https://github.com/hackinglabs-stack/install-os-in-usb/issues/9) |
+| Qt / PySide6 | [Save-log button](https://github.com/hackinglabs-stack/install-os-in-usb/issues/4) · [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
 | Windows internals | [BitLocker and the emulated TPM](https://github.com/hackinglabs-stack/install-os-in-usb/issues/11) · [Skip the emulated TPM on Windows hosts](https://github.com/hackinglabs-stack/install-os-in-usb/issues/10) · [Offline Windows backend](https://github.com/hackinglabs-stack/install-os-in-usb/issues/15) |
+| Linux internals | [Real extraction progress](https://github.com/hackinglabs-stack/install-os-in-usb/issues/19) · [Account validation and groups](https://github.com/hackinglabs-stack/install-os-in-usb/issues/20) · [ISO9660 reader limits](https://github.com/hackinglabs-stack/install-os-in-usb/issues/21) |
 | Packaging | [AppImage/.deb](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16) · [Windows installer](https://github.com/hackinglabs-stack/install-os-in-usb/issues/17) |
 
 Every pull request gets a first answer within two days, and every merged
@@ -139,7 +172,7 @@ translations and hardware reports all count.
 
 | Contributor | Contributions |
 |---|---|
-| [@flaviomartil](https://github.com/flaviomartil) | Emulated TPM 2.0 for Windows 11 ([#6](https://github.com/hackinglabs-stack/install-os-in-usb/pull/6)) · offline Debian/Ubuntu backend ([#7](https://github.com/hackinglabs-stack/install-os-in-usb/pull/7), in review) |
+| [@flaviomartil](https://github.com/flaviomartil) | Emulated TPM 2.0 for Windows 11 ([#6](https://github.com/hackinglabs-stack/install-os-in-usb/pull/6)) · **the whole offline Debian/Ubuntu backend** ([#7](https://github.com/hackinglabs-stack/install-os-in-usb/pull/7)), the engine behind v0.2 |
 
 Maintained by [Hacking Labs APS](https://github.com/hackinglabs-stack).
 

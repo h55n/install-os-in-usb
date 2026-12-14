@@ -28,8 +28,13 @@ from PySide6.QtWidgets import (
 )
 
 from install_os_in_usb import __version__
-from install_os_in_usb.backends import vm
-from install_os_in_usb.backends.base import BackendError, InstallMode, InstallRequest
+from install_os_in_usb.backends import registry, vm
+from install_os_in_usb.backends.base import (
+    BackendError,
+    InstallMode,
+    InstallRequest,
+    UserSettings,
+)
 from install_os_in_usb.core import disks, privileges
 from install_os_in_usb.gui.worker import InstallWorker
 
@@ -41,7 +46,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(f"Install OS in USB {__version__}")
+        self.setWindowTitle(f"Install OS in USB {__version__} — BETA")
         self.resize(760, 620)
         self._worker: InstallWorker | None = None
 
@@ -49,9 +54,11 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(root)
         self.setCentralWidget(root)
 
+        layout.addWidget(self._build_beta_banner())
         layout.addLayout(self._build_iso_row())
         layout.addLayout(self._build_disk_row())
         layout.addLayout(self._build_mode_row())
+        layout.addWidget(self._build_user_box())
         layout.addWidget(self._build_advanced_box())
         layout.addWidget(self._build_progress())
         layout.addWidget(self._build_log(), 1)
@@ -69,6 +76,32 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Layout
     # ------------------------------------------------------------------
+    def _build_beta_banner(self) -> QLabel:
+        """State plainly, before anything else, that this is a beta.
+
+        The program erases a drive, so the user has to know what they are
+        trusting it with before they pick one - not afterwards, in a README
+        they may never open.
+        """
+        banner = QLabel(
+            f"\u26a0  VERSIONE BETA {__version__} — software in sviluppo e in prova.\n"
+            "Non è ancora stato provato su hardware reale: usa solo dischi e dati "
+            "che puoi permetterti di perdere, e tieni una copia di sicurezza."
+        )
+        banner.setWordWrap(True)
+        banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        banner.setStyleSheet(
+            "QLabel {"
+            " background-color: #8a6d00;"
+            " color: #ffffff;"
+            " border-radius: 4px;"
+            " padding: 8px;"
+            " font-weight: bold;"
+            "}"
+        )
+        self.beta_banner = banner
+        return banner
+
     def _build_iso_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.addWidget(QLabel("File ISO:"))
@@ -96,13 +129,53 @@ class MainWindow(QMainWindow):
         self.mode_combo = QComboBox()
         self.mode_combo.addItem("Macchina virtuale (qualsiasi ISO)", InstallMode.VM.value)
         self.mode_combo.addItem(
-            "Offline Debian/Ubuntu (in sviluppo)", InstallMode.LINUX_OFFLINE.value
+            "Offline Debian/Ubuntu (senza macchina virtuale)", InstallMode.LINUX_OFFLINE.value
         )
         self.mode_combo.addItem(
-            "Offline Windows (in sviluppo)", InstallMode.WINDOWS_OFFLINE.value
+            "Offline Windows (non ancora pronta)", InstallMode.WINDOWS_OFFLINE.value
         )
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         row.addWidget(self.mode_combo, 1)
         return row
+
+    def _build_user_box(self) -> QGroupBox:
+        """Account and locale settings, used only by the offline modes.
+
+        VM mode hides this: the distribution's own installer asks these
+        questions itself, so showing them twice would be a lie about which
+        answer wins.
+        """
+        self.user_box = QGroupBox("Impostazioni del sistema installato")
+        form = QFormLayout(self.user_box)
+        self.full_name_edit = QLineEdit()
+        self.full_name_edit.setPlaceholderText("Mario Rossi")
+        form.addRow("Nome e cognome:", self.full_name_edit)
+        self.username_edit = QLineEdit()
+        self.username_edit.setPlaceholderText("mario")
+        form.addRow("Nome utente:", self.username_edit)
+        self.password_edit = QLineEdit()
+        self.password_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("Password:", self.password_edit)
+        self.show_password_check = QCheckBox("Mostra la password")
+        self.show_password_check.toggled.connect(self._on_show_password)
+        form.addRow(self.show_password_check)
+        self.hostname_edit = QLineEdit()
+        self.hostname_edit.setPlaceholderText("come il nome utente, se lasciato vuoto")
+        form.addRow("Nome del computer:", self.hostname_edit)
+        self.locale_combo = QComboBox()
+        self.locale_combo.setEditable(True)
+        self.locale_combo.addItems(
+            ["it_IT.UTF-8", "en_US.UTF-8", "en_GB.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8"]
+        )
+        form.addRow("Lingua del sistema:", self.locale_combo)
+        self.timezone_combo = QComboBox()
+        self.timezone_combo.setEditable(True)
+        self.timezone_combo.addItems(
+            ["Europe/Rome", "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC"]
+        )
+        form.addRow("Fuso orario:", self.timezone_combo)
+        self.user_box.setVisible(False)
+        return self.user_box
 
     def _build_advanced_box(self) -> QGroupBox:
         self.advanced_box = QGroupBox("Opzioni avanzate")
@@ -183,11 +256,10 @@ class MainWindow(QMainWindow):
         if disk is None:
             raise BackendError("Seleziona un disco USB di destinazione.")
         mode = InstallMode(self.mode_combo.currentData())
-        if mode is not InstallMode.VM:
-            raise BackendError(
-                "Questa modalità non è ancora disponibile. "
-                "Usa «Macchina virtuale» finché non arriva la v0.2."
-            )
+        if not registry.is_available(mode):
+            # The registry owns the message, so it names the mode and the
+            # version that will bring it.
+            registry.backend_for(mode)
         return InstallRequest(
             iso_path=iso,
             disk_device=disk.device,
@@ -195,11 +267,59 @@ class MainWindow(QMainWindow):
             memory_mb=self.memory_spin.value(),
             cpus=self.cpu_spin.value(),
             secure_boot=self.secure_boot_check.isChecked(),
+            user=self.build_user_settings(mode),
+        )
+
+    def build_user_settings(self, mode: InstallMode) -> UserSettings:
+        """Collect the account settings the offline modes need.
+
+        VM mode returns the defaults untouched: its installer asks these
+        questions itself and ignores whatever is in this form.
+        """
+        if mode is InstallMode.VM:
+            return UserSettings()
+        username = self.username_edit.text().strip()
+        if not username:
+            raise BackendError(
+                "La modalità offline crea l'account al posto tuo: "
+                "scrivi il nome utente."
+            )
+        if not self.password_edit.text():
+            # useradd without a password leaves the account locked, so the
+            # drive would boot to a login nobody can get through.
+            raise BackendError(
+                "Scrivi una password: senza, l'account verrebbe creato bloccato "
+                "e non potresti accedere al sistema installato."
+            )
+        return UserSettings(
+            full_name=self.full_name_edit.text().strip(),
+            username=username,
+            password=self.password_edit.text(),
+            hostname=self.hostname_edit.text().strip(),
+            locale=self.locale_combo.currentText().strip() or UserSettings().locale,
+            timezone=self.timezone_combo.currentText().strip() or UserSettings().timezone,
         )
 
     # ------------------------------------------------------------------
     # Slots
     # ------------------------------------------------------------------
+    def _on_mode_changed(self) -> None:
+        """Show only the settings the selected mode actually uses."""
+        mode = InstallMode(self.mode_combo.currentData())
+        offline = mode is not InstallMode.VM
+        self.user_box.setVisible(offline)
+        self.advanced_box.setVisible(not offline)
+        if not registry.is_available(mode):
+            try:
+                registry.backend_for(mode)
+            except BackendError as exc:
+                self._log(str(exc))
+
+    def _on_show_password(self, shown: bool) -> None:
+        self.password_edit.setEchoMode(
+            QLineEdit.EchoMode.Normal if shown else QLineEdit.EchoMode.Password
+        )
+
     def _choose_iso(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Seleziona ISO", "", "Immagini ISO (*.iso)")
         if path:
@@ -218,11 +338,16 @@ class MainWindow(QMainWindow):
         self._log(f"Rilevati {len(found)} dischi USB.")
 
     def _show_requirements(self) -> None:
-        lines = [
-            f"{'✔' if r.found else '✘'}  {r.name}: {r.detail}"
-            for r in vm.check_requirements()
-        ]
-        self._log("Requisiti della modalità macchina virtuale:")
+        mode = InstallMode(self.mode_combo.currentData())
+        requirements = registry.check_requirements(mode)
+        if not requirements:
+            self._log(f"Nessun requisito da controllare per «{self.mode_combo.currentText()}».")
+            QMessageBox.information(
+                self, "Requisiti", "Questa modalità non è ancora disponibile."
+            )
+            return
+        lines = [f"{'✔' if r.found else '✘'}  {r.name}: {r.detail}" for r in requirements]
+        self._log(f"Requisiti della modalità «{self.mode_combo.currentText()}»:")
         for line in lines:
             self._log(f"  {line}")
         QMessageBox.information(self, "Requisiti", "\n".join(lines))
@@ -298,6 +423,7 @@ class MainWindow(QMainWindow):
         self.refresh_btn.setEnabled(not running)
         self.mode_combo.setEnabled(not running)
         self.advanced_box.setEnabled(not running)
+        self.user_box.setEnabled(not running)
 
     def _log(self, text: str) -> None:
         self.log.appendPlainText(text)

@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QThread, Signal
 
+from install_os_in_usb.backends import registry
 from install_os_in_usb.backends.base import BackendError, InstallRequest
-from install_os_in_usb.backends.vm import VmBackend
 
 
 class InstallWorker(QThread):
@@ -24,7 +24,8 @@ class InstallWorker(QThread):
     def __init__(self, request: InstallRequest, backend: object | None = None) -> None:
         super().__init__()
         self._request = request
-        self._backend = backend if backend is not None else VmBackend()
+        # The engine follows the mode in the request; tests pass their own.
+        self._backend = backend if backend is not None else registry.backend_for(request.mode)
 
     # ------------------------------------------------------------------
     @property

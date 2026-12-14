@@ -102,3 +102,14 @@ def test_worker_uses_the_vm_backend_by_default(qapp, request_obj):
     from install_os_in_usb.backends.vm import VmBackend
 
     assert isinstance(InstallWorker(request_obj).backend, VmBackend)
+
+
+def test_worker_follows_the_mode_in_the_request(qapp, fake_iso):
+    # The window sets the mode; the worker must not pin one engine.
+    from install_os_in_usb.backends.base import InstallMode
+    from install_os_in_usb.backends.linux_offline import LinuxOfflineBackend
+
+    request = InstallRequest(
+        iso_path=fake_iso, disk_device="/dev/sdz", mode=InstallMode.LINUX_OFFLINE
+    )
+    assert isinstance(InstallWorker(request).backend, LinuxOfflineBackend)

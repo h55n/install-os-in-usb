@@ -22,9 +22,10 @@
 | `core/privileges.py` | Elevation: `pkexec`/`sudo` on Linux, UAC on Windows. |
 | `core/unmount.py` | Releases the target drive before it is written to. |
 | `backends/base.py` | Types shared by every backend: request, settings, errors. |
+| `backends/registry.py` | Which engine serves which mode, and that mode's requirements. The GUI asks here instead of importing backends one by one. |
 | `backends/vm.py` | The QEMU engine (v0.1). |
 | `backends/linux_offline.py` | Offline Debian/Ubuntu engine (v0.2): GPT, unsquashfs, chroot, removable UEFI GRUB. |
-| `backends/windows_offline.py` | Planned for v0.3. |
+| `backends/windows_offline.py` | Planned for v0.3. The registry already lists the mode, with no engine, so the interface can say so politely. |
 
 Backends never touch Qt and the GUI never runs a subprocess: everything crosses
 through `InstallRequest` and the progress callback, so a command-line front end

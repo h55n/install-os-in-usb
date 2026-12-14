@@ -11,11 +11,11 @@
 Installa un sistema operativo completo (Windows o Linux) su un disco esterno USB
 partendo da un file ISO, da Windows 11 o da Ubuntu/Debian, con interfaccia grafica.
 
-> **Stato:** pre-alpha. La modalità macchina virtuale (v0.1) è implementata, con un
-> TPM 2.0 emulato facoltativo per Windows 11, e va provata su hardware reale. La
-> modalità offline Debian/Ubuntu (v0.2) è in revisione; quella offline per Windows
-> non è ancora scritta. Considera
-> ogni esecuzione come sperimentale e non usarla su un disco con dati importanti.
+> **Stato:** pre-alpha. La modalità macchina virtuale (v0.1) è implementata, con
+> TPM 2.0 emulato e Secure Boot facoltativi per Windows 11, e va provata su hardware
+> reale. La modalità offline Debian/Ubuntu (v0.2) è in revisione; quella offline per
+> Windows non è ancora scritta. Considera ogni esecuzione come sperimentale e non
+> usarla su un disco con dati importanti.
 
 ## Obiettivo
 
@@ -72,7 +72,7 @@ tests/                 # test automatici
 
 ## Roadmap
 
-- [x] **v0.1** – GUI, rilevazione dischi USB, scelta ISO, installazione via QEMU (qualsiasi SO), TPM 2.0 facoltativo — [rifiniture in corso](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/5)
+- [x] **v0.1** – GUI, rilevazione dischi USB, scelta ISO, installazione via QEMU (qualsiasi SO), TPM 2.0 e Secure Boot facoltativi — [rifiniture in corso](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/5)
 - [ ] **[v0.2](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/1)** – Modalità offline Debian/Ubuntu con creazione utente
 - [ ] **[v0.3](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/2)** – Modalità offline Windows 11 (wimlib + file di avvio + unattend.xml)
 - [ ] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Pacchetti: AppImage/.deb per Linux, installer per Windows
@@ -91,10 +91,12 @@ tests/                 # test automatici
 5. Chiudi la macchina virtuale a installazione finita. Il disco ora si avvia su
    altri computer (UEFI).
 
-**Con le ISO di Windows 11** serve un TPM 2.0. Se `swtpm` è installato
-(Debian/Ubuntu: `sudo apt install swtpm`) la macchina virtuale ne fornisce uno
-emulato automaticamente; altrimenti resta la consueta modifica al registro con
-`Maiusc+F10`.
+**Con le ISO di Windows 11** servono un TPM 2.0 **e Secure Boot**. Se `swtpm` è
+installato (Debian/Ubuntu: `sudo apt install swtpm`) la macchina virtuale fornisce
+automaticamente un TPM emulato. Per Secure Boot metti la spunta a **Secure Boot**
+nelle opzioni avanzate: la macchina virtuale userà un firmware UEFI con Secure Boot
+(Debian/Ubuntu: `sudo apt install ovmf`). Con entrambi, Windows 11 si installa senza
+la modifica al registro con `Maiusc+F10`; senza, la modifica resta valida.
 
 ## Avvertenze
 
@@ -125,7 +127,7 @@ Le issue sono scritte in inglese, ma puoi commentare e chiedere in italiano.
 | Niente di particolare | [Registrare una GIF dimostrativa](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Provare su hardware reale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) |
 | Python | [Rifiutare dischi troppo piccoli](https://github.com/hackinglabs-stack/install-os-in-usb/issues/3) · [Pulsante salva registro](https://github.com/hackinglabs-stack/install-os-in-usb/issues/4) · [Ripiego senza swtpm](https://github.com/hackinglabs-stack/install-os-in-usb/issues/8) · [Restituire il disco dopo l'annullamento](https://github.com/hackinglabs-stack/install-os-in-usb/issues/9) |
 | Qt / PySide6 | [Modalità offline nell'interfaccia](https://github.com/hackinglabs-stack/install-os-in-usb/issues/14) · [Traduzioni con Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
-| Windows | [Firmware con Secure Boot](https://github.com/hackinglabs-stack/install-os-in-usb/issues/12) · [BitLocker e TPM emulato](https://github.com/hackinglabs-stack/install-os-in-usb/issues/11) · [Backend offline Windows](https://github.com/hackinglabs-stack/install-os-in-usb/issues/15) |
+| Windows | [BitLocker e TPM emulato](https://github.com/hackinglabs-stack/install-os-in-usb/issues/11) · [Saltare il TPM emulato sugli host Windows](https://github.com/hackinglabs-stack/install-os-in-usb/issues/10) · [Backend offline Windows](https://github.com/hackinglabs-stack/install-os-in-usb/issues/15) |
 | Pacchetti | [AppImage/.deb](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16) · [Installer Windows](https://github.com/hackinglabs-stack/install-os-in-usb/issues/17) |
 
 Ogni pull request riceve una prima risposta entro due giorni e ogni contributo unito

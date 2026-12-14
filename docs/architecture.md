@@ -36,13 +36,14 @@ These are deliberate; please do not "optimise" them away without a hardware test
 
 | Choice | Why |
 |---|---|
-| UEFI (OVMF) firmware | The drive has to boot on modern machines. A per-run writable copy of `OVMF_VARS` keeps the boot entries the installer creates without touching the shared system file. The code image and the variable store are always taken as a **matched pair** from `FIRMWARE_PAIRS`: mixing a 4 MiB code image with a 2 MiB variable store produces a machine that will not boot, and the symptom looks nothing like the cause. |
+| UEFI (OVMF) firmware | The drive has to boot on modern machines. A per-run writable copy of `OVMF_VARS` keeps the boot entries the installer creates without touching the shared system file. The code image and the variable store are always taken as a **matched pair**, from `FIRMWARE_PAIRS` or from `SECURE_BOOT_FIRMWARE_PAIRS`: mixing a 4 MiB code image with a 2 MiB variable store produces a machine that will not boot, and the symptom looks nothing like the cause. |
 | AHCI/SATA (`ide-hd`), not virtio | The Windows installer ships no virtio drivers, so a virtio drive is simply invisible to it. SATA is slower but works with every ISO. |
 | `-boot once=d` | Windows setup reboots halfway through. Booting the ISO only the first time lets the second boot continue from the drive instead of restarting the installer. |
 | `cache=none` | Nothing stays in a host cache that a sudden shutdown could lose. |
 | `-cpu max` | Exposes the richest CPU model the accelerator can offer, including the instructions Windows 11 checks for. |
 | User-mode networking | Lets the installer fetch updates and language packs without needing privileges for a bridge. |
-| Optional TPM 2.0 | Windows 11 checks for TPM 2.0 and Secure Boot. When `swtpm` is installed the backend starts an emulated TPM in the per-run temporary directory and passes its socket to QEMU through `-tpmdev emulator` and `-device tpm-tis`. Without `swtpm` the command is unchanged and the registry bypass still works. Secure Boot is a separate task. |
+| Optional TPM 2.0 | Windows 11 checks for TPM 2.0 and Secure Boot. When `swtpm` is installed the backend starts an emulated TPM in the per-run temporary directory and passes its socket to QEMU through `-tpmdev emulator` and `-device tpm-tis`. Without `swtpm` the command is unchanged and the registry bypass still works. |
+| Optional Secure Boot | The other half of the Windows 11 check. When the user asks for it, the firmware pair comes from `SECURE_BOOT_FIRMWARE_PAIRS` instead and the machine gains `smm=on`, `-global driver=cfi.pflash01,property=secure,value=on` and `-global ICH9-LPC.disable_s3=1`: the firmware keeps the key store in SMRAM, so it is only tamper-proof while the code image stays read-only, and edk2 asks for S3 to be off with an SMM build. Asking for Secure Boot without the firmware installed is an **error, not a fallback** — the ordinary firmware would start, run for half an hour and then fail the very check the user asked to pass. A run with Secure Boot off keeps exactly the command line it had before. |
 
 ## Privilege handling
 

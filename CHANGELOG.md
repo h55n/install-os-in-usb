@@ -10,6 +10,16 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+### Added
+
+- **VM mode: optional Secure Boot firmware**, the other half of the Windows 11
+  requirement after the TPM. A new checkbox in the advanced options picks a
+  Secure-Boot-capable OVMF pair, turns on System Management Mode and protects the
+  firmware code image, so Windows 11 installs without the registry bypass. Off by
+  default; asking for it without the firmware installed stops the run immediately
+  with the package to install, instead of failing half an hour later.
+  ([#12](https://github.com/hackinglabs-stack/install-os-in-usb/issues/12))
+
 ## [0.1.0] – 2026-12-13
 
 First public pre-release: **VM mode**. Experimental — it has not been tested on

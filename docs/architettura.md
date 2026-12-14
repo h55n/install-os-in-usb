@@ -36,13 +36,14 @@ Sono scelte deliberate: non vanno «ottimizzate» senza una prova su hardware re
 
 | Scelta | Motivo |
 |---|---|
-| Firmware UEFI (OVMF) | Il disco deve avviarsi sui computer moderni. Una copia scrivibile di `OVMF_VARS` per ogni esecuzione conserva le voci di avvio create dall'installatore senza toccare il file di sistema condiviso. L'immagine del codice e quella delle variabili si prendono sempre come **coppia abbinata** da `FIRMWARE_PAIRS`: unire un'immagine da 4 MiB a variabili da 2 MiB produce una macchina che non si avvia, e il sintomo non somiglia per niente alla causa. |
+| Firmware UEFI (OVMF) | Il disco deve avviarsi sui computer moderni. Una copia scrivibile di `OVMF_VARS` per ogni esecuzione conserva le voci di avvio create dall'installatore senza toccare il file di sistema condiviso. L'immagine del codice e quella delle variabili si prendono sempre come **coppia abbinata**, da `FIRMWARE_PAIRS` o da `SECURE_BOOT_FIRMWARE_PAIRS`: unire un'immagine da 4 MiB a variabili da 2 MiB produce una macchina che non si avvia, e il sintomo non somiglia per niente alla causa. |
 | AHCI/SATA (`ide-hd`), non virtio | L'installatore di Windows non contiene i driver virtio, quindi un disco virtio per lui semplicemente non esiste. SATA è più lento ma funziona con qualsiasi ISO. |
 | `-boot once=d` | L'installazione di Windows si riavvia a metà. Avviare la ISO solo la prima volta permette al secondo avvio di proseguire dal disco invece di ricominciare da capo. |
 | `cache=none` | Nulla resta nella cache del sistema ospite, dove uno spegnimento improvviso lo perderebbe. |
 | `-cpu max` | Espone il modello di CPU più ricco che l'acceleratore può offrire, comprese le istruzioni richieste da Windows 11. |
 | Rete in modalità utente | Permette all'installatore di scaricare aggiornamenti e pacchetti lingua senza privilegi aggiuntivi per un bridge. |
-| TPM 2.0 opzionale | Windows 11 richiede TPM 2.0 e Secure Boot. Se `swtpm` è installato il backend avvia un TPM emulato nella directory temporanea della singola esecuzione e passa il suo socket a QEMU tramite `-tpmdev emulator` e `-device tpm-tis`. Senza `swtpm` il comando resta invariato e vale ancora la modifica al registro. Secure Boot è un'attività separata. |
+| TPM 2.0 opzionale | Windows 11 richiede TPM 2.0 e Secure Boot. Se `swtpm` è installato il backend avvia un TPM emulato nella directory temporanea della singola esecuzione e passa il suo socket a QEMU tramite `-tpmdev emulator` e `-device tpm-tis`. Senza `swtpm` il comando resta invariato e vale ancora la modifica al registro. |
+| Secure Boot opzionale | L'altra metà del controllo di Windows 11. Quando l'utente lo chiede, la coppia di firmware viene presa da `SECURE_BOOT_FIRMWARE_PAIRS` e la macchina riceve `smm=on`, `-global driver=cfi.pflash01,property=secure,value=on` e `-global ICH9-LPC.disable_s3=1`: il firmware tiene l'archivio delle chiavi in SMRAM, quindi è a prova di manomissione solo finché l'immagine del codice resta in sola lettura, ed edk2 chiede di disattivare S3 con una build SMM. Chiedere Secure Boot senza avere il firmware installato è un **errore, non un ripiego**: il firmware normale si avvierebbe, girerebbe per mezz'ora e poi fallirebbe proprio il controllo che l'utente voleva superare. Con Secure Boot disattivato la riga di comando resta identica a prima. |
 
 ## Gestione dei privilegi
 

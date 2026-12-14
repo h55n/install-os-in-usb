@@ -119,6 +119,14 @@ class MainWindow(QMainWindow):
         self.cpu_spin.setRange(vm.MIN_CPUS, vm.MAX_CPUS)
         self.cpu_spin.setValue(2)
         form.addRow("Processori virtuali:", self.cpu_spin)
+        self.secure_boot_check = QCheckBox("Secure Boot (richiesto da Windows 11)")
+        self.secure_boot_check.setChecked(False)
+        self.secure_boot_check.setToolTip(
+            "Usa un firmware UEFI con Secure Boot. Serve insieme al TPM 2.0 per "
+            "installare Windows 11 senza il trucco del registro. Se il firmware "
+            "non è installato, l'installazione si ferma subito con le istruzioni."
+        )
+        form.addRow(self.secure_boot_check)
         self.verbose_check = QCheckBox("Mostra l'output completo di QEMU nel registro")
         self.verbose_check.setChecked(True)
         form.addRow(self.verbose_check)
@@ -186,6 +194,7 @@ class MainWindow(QMainWindow):
             mode=mode,
             memory_mb=self.memory_spin.value(),
             cpus=self.cpu_spin.value(),
+            secure_boot=self.secure_boot_check.isChecked(),
         )
 
     # ------------------------------------------------------------------

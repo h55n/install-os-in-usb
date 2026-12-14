@@ -58,8 +58,10 @@ def test_build_command_adds_firmware_when_available(fake_iso, tmp_path):
     varsfile = tmp_path / "OVMF_VARS.fd"
     varsfile.write_bytes(b"\x00")
     cmd = " ".join(vm.build_command(make_request(fake_iso), str(code), str(varsfile)))
-    assert f"if=pflash,format=raw,readonly=on,file={code}" in cmd
-    assert f"if=pflash,format=raw,file={varsfile}" in cmd
+    # The units are explicit because the Secure Boot global below protects
+    # unit 0 by name; leaving them to argument order hides that dependency.
+    assert f"if=pflash,unit=0,format=raw,readonly=on,file={code}" in cmd
+    assert f"if=pflash,unit=1,format=raw,file={varsfile}" in cmd
 
 
 def test_build_command_without_firmware_has_no_pflash(fake_iso):
@@ -467,3 +469,106 @@ def test_the_disk_is_restored_even_when_qemu_fails(patched_vm, monkeypatch, fake
     with pytest.raises(BackendError):
         patched_vm.run(make_request(fake_iso), lambda p, m: None)
     assert restored == ["/dev/sdz"]
+
+
+# ----------------------------------------------------------------------
+# Secure Boot (issue #12)
+# ----------------------------------------------------------------------
+def test_build_command_without_secure_boot_keeps_the_plain_machine(fake_iso):
+    cmd = vm.build_command(make_request(fake_iso))
+    machine = cmd[cmd.index("-machine") + 1]
+    assert "smm=on" not in machine
+    assert "driver=cfi.pflash01,property=secure,value=on" not in cmd
+    assert "ICH9-LPC.disable_s3=1" not in cmd
+
+
+def test_build_command_with_secure_boot_enables_smm_and_secure_flash(fake_iso):
+    cmd = vm.build_command(make_request(fake_iso, secure_boot=True))
+    machine = cmd[cmd.index("-machine") + 1]
+    assert "smm=on" in machine
+    assert "q35" in machine
+    assert "driver=cfi.pflash01,property=secure,value=on" in cmd
+    assert "ICH9-LPC.disable_s3=1" in cmd
+
+
+def test_build_command_with_secure_boot_keeps_the_code_image_read_only(fake_iso, tmp_path):
+    code = tmp_path / "OVMF_CODE.secboot.fd"
+    code.write_bytes(b"\x00")
+    varsfile = tmp_path / "OVMF_VARS.ms.fd"
+    varsfile.write_bytes(b"\x00")
+    cmd = " ".join(
+        vm.build_command(make_request(fake_iso, secure_boot=True), str(code), str(varsfile))
+    )
+    # The key store is only tamper-proof while the code image cannot be written.
+    assert f"if=pflash,unit=0,format=raw,readonly=on,file={code}" in cmd
+    assert f"if=pflash,unit=1,format=raw,file={varsfile}" in cmd
+
+
+def test_firmware_pairs_switches_between_the_two_lists():
+    assert vm.firmware_pairs() is vm.FIRMWARE_PAIRS
+    assert vm.firmware_pairs(secure_boot=False) is vm.FIRMWARE_PAIRS
+    assert vm.firmware_pairs(secure_boot=True) is vm.SECURE_BOOT_FIRMWARE_PAIRS
+
+
+def test_secure_boot_pairs_are_distinct_and_complete():
+    # A half pair is worse than none: it only shows up as a machine that will
+    # not boot, so every entry must name both files and no pair may be shared
+    # with the ordinary list.
+    for code, variables in vm.SECURE_BOOT_FIRMWARE_PAIRS:
+        assert code and variables
+        assert code != variables
+    assert not set(vm.SECURE_BOOT_FIRMWARE_PAIRS) & set(vm.FIRMWARE_PAIRS)
+
+
+def test_secure_boot_pairs_are_tried_in_order(tmp_path):
+    first_code = tmp_path / "first.secboot.fd"
+    second_code = tmp_path / "second.secboot.fd"
+    second_vars = tmp_path / "second.ms.fd"
+    second_code.write_bytes(b"\x00")
+    second_vars.write_bytes(b"\x00")
+    pairs = (
+        (str(first_code), str(tmp_path / "first.ms.fd")),  # neither file exists
+        (str(second_code), str(second_vars)),
+    )
+    assert vm.find_ovmf(pairs) == (str(second_code), str(second_vars))
+
+
+def test_check_requirements_reports_secure_boot_as_optional(monkeypatch):
+    monkeypatch.setattr(vm, "find_ovmf", lambda *a, **k: (None, None))
+    secure = next(r for r in vm.check_requirements() if r.name == "Secure Boot (OVMF)")
+    assert secure.optional is True
+    assert secure.found is False
+    # Optional requirements must never stop an installation.
+    assert secure.name not in [r.name for r in vm.missing_requirements()]
+
+
+def test_select_firmware_refuses_to_fall_back_when_secure_boot_is_asked_for(fake_iso, monkeypatch):
+    # Falling back to the ordinary firmware would fail the Windows 11 check
+    # half an hour into the run, with nothing explaining why.
+    monkeypatch.setattr(vm, "find_ovmf", lambda *a, **k: (None, None))
+    backend = vm.VmBackend()
+    with pytest.raises(BackendError) as excinfo:
+        backend._select_firmware(make_request(fake_iso, secure_boot=True), lambda *a: None)
+    assert "Secure Boot" in str(excinfo.value)
+
+
+def test_select_firmware_uses_the_secure_boot_list_when_asked(fake_iso):
+    seen: list[tuple] = []
+
+    def fake_find(pairs=vm.FIRMWARE_PAIRS, **kwargs):
+        seen.append(pairs)
+        return "/code.fd", "/vars.fd"
+
+    backend = vm.VmBackend()
+    messages: list[str] = []
+    original = vm.find_ovmf
+    vm.find_ovmf = fake_find
+    try:
+        code, variables = backend._select_firmware(
+            make_request(fake_iso, secure_boot=True), lambda _p, m: messages.append(m)
+        )
+    finally:
+        vm.find_ovmf = original
+    assert code == "/code.fd" and variables == "/vars.fd"
+    assert seen == [vm.SECURE_BOOT_FIRMWARE_PAIRS]
+    assert any("Secure Boot" in message for message in messages)

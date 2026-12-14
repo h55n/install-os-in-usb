@@ -47,6 +47,10 @@ class InstallRequest:
     mode: InstallMode = InstallMode.VM
     memory_mb: int = 4096
     cpus: int = 2
+    # VM mode only: ask for Secure Boot firmware, which Windows 11 requires
+    # alongside the TPM.  Ignored by the offline backends, which write the
+    # drive directly instead of booting an installer.
+    secure_boot: bool = False
     user: UserSettings = field(default_factory=UserSettings)
 
 

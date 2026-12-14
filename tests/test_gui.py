@@ -93,6 +93,19 @@ def test_build_request_collects_the_form(window, fake_iso):
     assert request.mode is InstallMode.VM
 
 
+def test_secure_boot_is_off_unless_the_user_asks_for_it(window, fake_iso):
+    # Secure Boot changes the machine type, so it is never turned on silently.
+    window.iso_edit.setText(fake_iso)
+    assert window.secure_boot_check.isChecked() is False
+    assert window.build_request().secure_boot is False
+
+
+def test_build_request_carries_the_secure_boot_choice(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    window.secure_boot_check.setChecked(True)
+    assert window.build_request().secure_boot is True
+
+
 def test_build_request_trims_the_iso_path(window, fake_iso):
     window.iso_edit.setText(f"  {fake_iso}  ")
     assert window.build_request().iso_path == fake_iso

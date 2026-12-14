@@ -56,6 +56,31 @@ FIRMWARE_PAIRS: tuple[tuple[str, str], ...] = (
     ("share/edk2-x86_64-code.fd", "share/edk2-i386-vars.fd"),
 )
 
+# Secure Boot firmware, same "matched pair" rule, same distribution order.
+# Windows 11 requires a Secure-Boot-capable machine, so these builds carry SMM
+# support and, on most distributions, a variable store with the Microsoft keys
+# already enrolled.
+#
+# Arch is the exception: it ships no key-enrolled variable store, so the
+# machine comes up in Secure Boot *setup* mode.  That still counts as capable
+# for the Windows 11 check, which is why the pair is here, but it is last and
+# the keys are not there.
+#
+# Fedora's newer 4 MiB images are distributed as ``.qcow2``; every pflash drive
+# below is ``format=raw``, so they are left out rather than mispaired.
+SECURE_BOOT_FIRMWARE_PAIRS: tuple[tuple[str, str], ...] = (
+    ("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd", "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
+    ("/usr/share/OVMF/OVMF_CODE.secboot.fd", "/usr/share/OVMF/OVMF_VARS.ms.fd"),
+    (
+        "/usr/share/edk2/ovmf/OVMF_CODE.secboot.fd",
+        "/usr/share/edk2/ovmf/OVMF_VARS.secboot.fd",
+    ),
+    ("/usr/share/qemu/ovmf-x86_64-smm-code.bin", "/usr/share/qemu/ovmf-x86_64-ms-vars.bin"),
+    ("/usr/share/edk2/x64/OVMF_CODE.secboot.4m.fd", "/usr/share/edk2/x64/OVMF_VARS.4m.fd"),
+    ("/usr/share/edk2-ovmf/x64/OVMF_CODE.secboot.fd", "/usr/share/edk2-ovmf/x64/OVMF_VARS.fd"),
+    ("share/edk2-x86_64-secure-code.fd", "share/edk2-i386-vars.fd"),
+)
+
 # Software TPM emulator, in the order it should be tried.  ``shutil.which``
 # covers PATH-based installations (including Windows ``swtpm.exe``); the
 # explicit Unix paths are a fallback for desktop launchers that start the
@@ -99,6 +124,11 @@ def _first_existing(candidates: tuple[str, ...]) -> str | None:
         if os.path.isfile(path):
             return path
     return None
+
+
+def firmware_pairs(secure_boot: bool = False) -> tuple[tuple[str, str], ...]:
+    """Return the firmware pairs to try, with or without Secure Boot."""
+    return SECURE_BOOT_FIRMWARE_PAIRS if secure_boot else FIRMWARE_PAIRS
 
 
 def find_ovmf(
@@ -165,6 +195,7 @@ def check_requirements() -> list[Requirement]:
     """Report which external dependencies of this backend are available."""
     qemu = qemu_binary()
     code, vars_file = find_ovmf(qemu=qemu)
+    secure_code, _secure_vars = find_ovmf(firmware_pairs(secure_boot=True), qemu=qemu)
     accel = accelerator()
     swtpm = find_swtpm()
     return [
@@ -182,6 +213,13 @@ def check_requirements() -> list[Requirement]:
             name="Variabili UEFI (OVMF VARS)",
             found=vars_file is not None,
             detail=vars_file or "nessuna immagine OVMF_VARS abbinata al codice",
+        ),
+        Requirement(
+            name="Secure Boot (OVMF)",
+            found=secure_code is not None,
+            detail=secure_code
+            or "nessuna coppia di immagini OVMF con Secure Boot trovata",
+            optional=True,
         ),
         Requirement(
             name="TPM 2.0 (swtpm)",
@@ -232,28 +270,46 @@ def build_command(
     """Build the QEMU command line for ``request``.
 
     ``ovmf_vars`` must already be a writable per-run copy; see
-    :func:`prepare_vars_copy`.  The TPM arguments are added only when
-    ``swtpm_socket`` is given: the caller passes the per-run socket of an
-    emulator it actually started, so a missing emulator (or merely an
-    installed ``swtpm`` binary with nothing listening) leaves the command
-    untouched.
+    :func:`prepare_vars_copy`.  When ``request.secure_boot`` is set the caller
+    must have taken the pair from :func:`firmware_pairs`, because the SMM
+    arguments added here only make sense with a Secure Boot firmware.
+
+    The TPM arguments are added only when ``swtpm_socket`` is given: the
+    caller passes the per-run socket of an emulator it actually started, so a
+    missing emulator (or merely an installed ``swtpm`` binary with nothing
+    listening) leaves the command untouched.
     """
     qemu = qemu_binary() or "qemu-system-x86_64"
+    machine = f"q35,accel={accelerator()}"
+    if request.secure_boot:
+        # Secure Boot needs System Management Mode: the firmware keeps the key
+        # store in SMRAM so the guest cannot rewrite it.
+        machine += ",smm=on"
     command = [
         qemu,
         "-name", "Install OS in USB",
-        "-machine", f"q35,accel={accelerator()}",
+        "-machine", machine,
         "-cpu", "max",
         "-m", str(request.memory_mb),
         "-smp", str(request.cpus),
     ]
+    if request.secure_boot:
+        command += [
+            # Only the first pflash unit (the code image) is protected, which
+            # is why the units below are written down instead of being left to
+            # the order of the arguments.
+            "-global", "driver=cfi.pflash01,property=secure,value=on",
+            # edk2 asks for S3 to be off with an SMM build: a resume would
+            # otherwise come back to firmware that has lost its SMM state.
+            "-global", "ICH9-LPC.disable_s3=1",
+        ]
     if ovmf_code:
         command += [
             "-drive",
-            f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+            f"if=pflash,unit=0,format=raw,readonly=on,file={ovmf_code}",
         ]
         if ovmf_vars:
-            command += ["-drive", f"if=pflash,format=raw,file={ovmf_vars}"]
+            command += ["-drive", f"if=pflash,unit=1,format=raw,file={ovmf_vars}"]
     if swtpm_socket:
         command += [
             "-chardev", f"socket,id=chrtpm,path={swtpm_socket}",
@@ -336,12 +392,7 @@ class VmBackend:
                 "sudo apt install qemu-system-x86 ovmf"
             )
 
-        ovmf_code, ovmf_vars_template = find_ovmf(qemu=qemu_binary())
-        if ovmf_code is None:
-            raise BackendError(
-                "Firmware UEFI (OVMF) non trovato. Su Debian/Ubuntu: "
-                "sudo apt install ovmf"
-            )
+        ovmf_code, ovmf_vars_template = self._select_firmware(request, progress)
         if accelerator() == "tcg":
             progress(None, "Attenzione: accelerazione hardware non disponibile, "
                            "l'installazione sarà molto lenta.")
@@ -400,6 +451,34 @@ class VmBackend:
             )
         progress(100, "Macchina virtuale chiusa. Il disco è pronto per l'avvio.")
         return code
+
+    @staticmethod
+    def _select_firmware(
+        request: InstallRequest, progress: ProgressCallback
+    ) -> tuple[str, str | None]:
+        """Return the ``(code, vars)`` firmware pair this request needs.
+
+        Asking for Secure Boot and not having it is an error rather than a
+        fallback: the ordinary firmware would start, run for half an hour and
+        then fail the very check the user ticked the box to pass.
+        """
+        code, variables = find_ovmf(
+            firmware_pairs(request.secure_boot), qemu=qemu_binary()
+        )
+        if code is None:
+            if request.secure_boot:
+                raise BackendError(
+                    "Firmware UEFI con Secure Boot non trovato. Su Debian/Ubuntu: "
+                    "sudo apt install ovmf. In alternativa togli la spunta a "
+                    "Secure Boot nelle opzioni avanzate."
+                )
+            raise BackendError(
+                "Firmware UEFI (OVMF) non trovato. Su Debian/Ubuntu: "
+                "sudo apt install ovmf"
+            )
+        if request.secure_boot:
+            progress(None, f"Secure Boot attivo, firmware: {code}")
+        return code, variables
 
     @staticmethod
     def _launch_qemu(elevated: list[str]) -> subprocess.Popen[str]:

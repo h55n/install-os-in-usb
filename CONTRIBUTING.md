@@ -51,8 +51,9 @@ Windows, with Python 3.11 and 3.12.
 
 ### Platform-specific tools
 
-- **Linux**: `qemu-system-x86`, `ovmf`, `wimtools`, `squashfs-tools`, `parted`, `polkit`
-- **Windows**: QEMU for Windows, wimlib binaries; an administrator shell for disk access
+- **Linux**: `qemu-system-x86`, `ovmf`, `squashfs-tools`, `parted`, `polkit`, `udisks2`
+- **Windows**: QEMU for Windows; an administrator shell for disk access (offline Windows
+  mode uses the built-in `diskpart`, `DISM` and `bcdboot`)
 
 ## ⚠ Testing safely
 

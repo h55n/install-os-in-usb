@@ -10,7 +10,53 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+### Added
+
+- **Offline Windows mode**, the engine behind v0.3 ([#15](https://github.com/hackinglabs-stack/install-os-in-usb/issues/15)). From a Windows host,
+  Windows 10/11 is applied straight onto the drive with the tools Windows already has:
+  `diskpart` (GPT: EFI, MSR, Windows), `DISM /Apply-Image` of one edition of
+  `install.wim`/`install.esd` (Pro by default, or the one named in the new **Edizione di
+  Windows** field), an answer file in `Windows\Panther` with the account, language,
+  region, time zone and computer name from the form, SAN policy 4 applied with
+  `DISM /Apply-Unattend`, and `bcdboot /s S: /f UEFI`, which writes the boot files to
+  the drive and no boot entry on the PC running the program. Windows Setup never runs,
+  so no TPM or Secure Boot bypass is needed. From Linux, Windows still installs through
+  VM mode: writing the boot configuration without `bcdboot` needs research of its own.
+- **VM mode makes Windows portable** ([#11](https://github.com/hackinglabs-stack/install-os-in-usb/issues/11)). A Windows ISO now runs with a 1.44 MB
+  read-only virtual USB stick carrying an `autounattend.xml` that answers none of
+  Setup's questions; it stops automatic device encryption (which sealed BitLocker to
+  the emulated TPM, so the first real PC asked for the recovery key), turns hibernation
+  off and keeps other PCs' internal disks offline. The stick is a FAT12 image built in
+  Python, so nothing extra is needed on either host.
+- **VM mode checks the boot files afterwards.** Boot entries the installer creates live
+  in the virtual machine's own firmware and are thrown away, so after a successful run
+  the drive's EFI partition is checked for `EFI\BOOT\BOOTX64.EFI`, and the installed
+  loader is copied there when it is missing.
+- **Salva registro…** ([#4](https://github.com/hackinglabs-stack/install-os-in-usb/issues/4)): saves the log with a header holding the version,
+  operating system, Python and QEMU versions, the mode and its requirements, the ISO
+  and the drive. The user's home directory is written as `~`.
+- **Disk safety**: a drive too small for the ISO is refused before the confirmation,
+  naming both sizes ([#3](https://github.com/hackinglabs-stack/install-os-in-usb/issues/3)); the system's own disk is never listed (on Linux a disk
+  holding `/`, `/boot`, swap or a live session's medium, through LVM and LUKS too; on
+  Windows the boot and system disks); the drive the ISO is stored on is refused; and
+  right before erasing, every backend reads the drive again and stops if the device
+  now names a different drive.
+
 ### Changed
+
+- **Offline Debian/Ubuntu boots on more PCs.** With a signed shim and GRUB in the
+  image, GRUB is installed with `--uefi-secure-boot`, so the drive also starts with
+  Secure Boot on; debconf answers keep the installed system's own GRUB upgrades on the
+  removable media path and out of every PC's NVRAM; shim's `fbx64.efi`, which would
+  register a boot entry on every PC, is removed; a missing `EFI/BOOT/BOOTX64.EFI` is an
+  error; and the initramfs is built generic (`MODULES=most`, and `hostonly="no"` for the
+  dracut of Ubuntu 25.10+) instead of for the machine doing the installation.
+- Offline Debian/Ubuntu: the first user also joins the `audio`, `video`, `plugdev` and
+  `netdev` groups that exist in the image, and a full name with `:` or a newline is
+  refused like the other fields ([#20](https://github.com/hackinglabs-stack/install-os-in-usb/issues/20)).
+- Offline Debian/Ubuntu: the ISO9660 reader's Rock Ridge/Joliet limit is documented
+  with its symptom, and the image is parsed once per run instead of twice
+  ([#21](https://github.com/hackinglabs-stack/install-os-in-usb/issues/21)).
 
 - The project is ready to be published on PyPI. The licence is declared as an SPDX
   expression rather than the deprecated classifier, the README links and images are
@@ -20,6 +66,24 @@ Planned work is tracked in the
   Publishing when a release is published, with no API token stored anywhere; it
   refuses to publish when the tag and the version in `pyproject.toml` disagree, and
   it can be run by hand against TestPyPI first.
+
+### Fixed
+
+- VM mode: a swtpm that exits or never creates its socket no longer stops QEMU; the
+  run continues without a TPM ([#8](https://github.com/hackinglabs-stack/install-os-in-usb/issues/8)).
+- VM mode: the drive is given back on every exit path, exactly once, so an early
+  cancel no longer leaves a Windows disk offline and invisible in Explorer
+  ([#9](https://github.com/hackinglabs-stack/install-os-in-usb/issues/9)).
+- VM mode: the emulated TPM is never used on Windows hosts, where QEMU has no
+  `-tpmdev emulator`, and the requirements say why ([#10](https://github.com/hackinglabs-stack/install-os-in-usb/issues/10)).
+- Offline Debian/Ubuntu: the progress bar follows unsquashfs' real progress instead of
+  counting bar redraws, every progress report carries a message, and the GRUB
+  commands' output reaches the log ([#19](https://github.com/hackinglabs-stack/install-os-in-usb/issues/19)).
+- Offline Debian/Ubuntu: rebuilding the initramfs fails loudly when the image has
+  neither initramfs-tools nor dracut, instead of silently doing nothing.
+- lsblk's older `"0"`/`"1"` flags were read as true.
+- 20 offline-Linux tests failed on Windows machines without Developer Mode, because
+  they created a real symlink.
 
 ## [0.2.0] – 2026-12-14
 

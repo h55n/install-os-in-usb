@@ -44,6 +44,17 @@ body:
         - "Not sure"
     validations:
       required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode used to write the drive
+      options:
+        - "VM (QEMU)"
+        - "Offline Debian/Ubuntu"
+        - "Offline Windows"
+        - "Not sure"
+    validations:
+      required: true
   - type: input
     id: drive
     attributes:
@@ -56,3 +67,9 @@ body:
     attributes:
       label: Notes
       description: "Anything you had to change in the firmware, errors on screen, how fast or slow it was."
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "Press «Salva registro…» in the program and paste the saved file here."
+      render: text

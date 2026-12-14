@@ -76,7 +76,7 @@ body:
     id: logs
     attributes:
       label: Log window contents
-      description: "Copy everything from the log area of the program. It is pasted as code automatically."
+      description: "Press «Salva registro…» and paste the saved file here: it starts with the version, the mode and its requirements. It is pasted as code automatically."
       render: text
   - type: checkboxes
     id: confirmations

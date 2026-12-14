@@ -51,8 +51,9 @@ Ubuntu e Windows, con Python 3.11 e 3.12.
 
 ### Strumenti per piattaforma
 
-- **Linux**: `qemu-system-x86`, `ovmf`, `wimtools`, `squashfs-tools`, `parted`, `polkit`
-- **Windows**: QEMU per Windows, binari wimlib; un terminale da amministratore per accedere ai dischi
+- **Linux**: `qemu-system-x86`, `ovmf`, `squashfs-tools`, `parted`, `polkit`, `udisks2`
+- **Windows**: QEMU per Windows; un terminale da amministratore per accedere ai dischi (la
+  modalità offline Windows usa `diskpart`, `DISM` e `bcdboot`, già presenti in Windows)
 
 ## ⚠ Fare prove in sicurezza
 

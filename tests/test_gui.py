@@ -344,3 +344,52 @@ def test_a_too_small_drive_never_reaches_the_confirmation(window, tmp_path, monk
     window._start()
     assert asked == []
     assert not window.running
+
+
+# ----------------------------------------------------------------------
+# Save log (#4)
+# ----------------------------------------------------------------------
+def test_the_save_log_button_sits_next_to_the_requirements(window):
+    assert window.save_log_btn.text() == "Salva registro…"
+    assert window.save_log_btn.isEnabled()
+
+
+def test_saving_the_log_writes_header_and_log(window, tmp_path, monkeypatch):
+    target = tmp_path / "registro.log"
+    monkeypatch.setattr(gui_app.vm, "qemu_binary", lambda: None)
+    monkeypatch.setattr(
+        gui_app.QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *a, **k: (str(target), "")),
+    )
+    window._log("riga di prova")
+    window._save_log()
+    text = target.read_text(encoding="utf-8")
+    assert f"Versione: {gui_app.__version__}" in text
+    assert "riga di prova" in text
+    assert "Disco: /dev/sdz" in text
+    assert "Registro salvato" in window.log.toPlainText()
+
+
+def test_cancelling_the_save_dialog_writes_nothing(window, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        gui_app.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: ("", ""))
+    )
+    window._save_log()
+    assert "Registro salvato" not in window.log.toPlainText()
+
+
+def test_a_failed_save_is_reported(window, tmp_path, monkeypatch):
+    warnings: list[str] = []
+    monkeypatch.setattr(gui_app.vm, "qemu_binary", lambda: None)
+    monkeypatch.setattr(
+        gui_app.QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *a, **k: (str(tmp_path / "manca" / "registro.log"), "")),
+    )
+    monkeypatch.setattr(
+        gui_app.QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a[2]))
+    )
+    window._save_log()
+    assert warnings
+    assert "Impossibile salvare" in warnings[0]

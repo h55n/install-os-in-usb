@@ -37,7 +37,7 @@ from install_os_in_usb.backends.base import (
     InstallRequest,
     UserSettings,
 )
-from install_os_in_usb.core import disks, privileges
+from install_os_in_usb.core import disks, privileges, report
 from install_os_in_usb.gui.worker import InstallWorker
 
 CONFIRM_WORD = "CANCELLA"
@@ -222,6 +222,12 @@ class MainWindow(QMainWindow):
         self.requirements_btn = QPushButton("Controlla requisiti")
         self.requirements_btn.clicked.connect(self._show_requirements)
         row.addWidget(self.requirements_btn)
+        self.save_log_btn = QPushButton("Salva registro…")
+        self.save_log_btn.setToolTip(
+            "Salva il registro in un file da allegare a una segnalazione."
+        )
+        self.save_log_btn.clicked.connect(self._save_log)
+        row.addWidget(self.save_log_btn)
         row.addStretch(1)
         self.cancel_btn = QPushButton("Annulla")
         self.cancel_btn.setEnabled(False)
@@ -360,6 +366,36 @@ class MainWindow(QMainWindow):
         for line in lines:
             self._log(f"  {line}")
         QMessageBox.information(self, "Requisiti", "\n".join(lines))
+
+    def log_report(self) -> str:
+        """The log with the header a bug report needs (see ``core/report.py``)."""
+        mode = InstallMode(self.mode_combo.currentData())
+        disk = self.selected_disk()
+        context = report.ReportContext(
+            version=__version__,
+            mode=self.mode_combo.currentText(),
+            requirements=tuple(registry.check_requirements(mode)),
+            iso_path=self.iso_edit.text().strip(),
+            device=f"{disk.device} ({disk.model}, {disk.size_gb:.1f} GB)" if disk else "",
+            qemu=report.qemu_version(vm.qemu_binary()),
+        )
+        return report.build_report(self.log.toPlainText(), context)
+
+    def _save_log(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Salva registro",
+            os.path.join(os.path.expanduser("~"), report.default_log_name()),
+            "Registro (*.log);;Tutti i file (*)",
+        )
+        if not path:
+            return
+        try:
+            report.save_report(path, self.log_report())
+        except OSError as exc:
+            QMessageBox.warning(self, "Registro non salvato", f"Impossibile salvare {path}: {exc}")
+            return
+        self._log(f"Registro salvato in {path}.")
 
     def _confirm_erase(self, disk: disks.Disk) -> bool:
         """Ask the user to type a word before the drive is erased."""

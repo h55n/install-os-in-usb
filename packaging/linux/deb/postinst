@@ -1,0 +1,16 @@
+#!/bin/sh
+# Byte-compile the modules once, at install time, as the scripts debhelper
+# generates for Python packages do. The program normally runs as an ordinary
+# user, who cannot write the caches into /usr/lib, so without this every start
+# would compile everything again.
+#
+# It runs for every postinst action, not only "configure": after a failed
+# upgrade dpkg calls it with "abort-upgrade", and by then prerm has already
+# removed the caches.
+set -e
+
+if command -v py3compile >/dev/null 2>&1; then
+	py3compile -p install-os-in-usb
+fi
+
+exit 0

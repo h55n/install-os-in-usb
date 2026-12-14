@@ -1,0 +1,9 @@
+#!/usr/bin/python3
+# Command installed by the Debian package as /usr/bin/install-os-in-usb. The
+# modules live in /usr/lib/python3/dist-packages, which the system Python
+# already searches.
+import sys
+
+from install_os_in_usb.__main__ import main
+
+sys.exit(main())

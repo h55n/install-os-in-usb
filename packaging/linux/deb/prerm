@@ -1,0 +1,19 @@
+#!/bin/sh
+# Remove the byte-compiled caches before dpkg removes the modules. dpkg deletes
+# only the files it installed, and a __pycache__ directory left behind would
+# keep /usr/lib/python3/dist-packages/install_os_in_usb alive after a purge.
+set -e
+
+if command -v py3clean >/dev/null 2>&1; then
+	py3clean -p install-os-in-usb
+fi
+
+# Whatever py3clean did not cover: caches written by an interpreter started as
+# root (sudo install-os-in-usb), or no py3clean at all. The directory belongs
+# to this package alone, so every cache inside it is ours.
+package_dir=/usr/lib/python3/dist-packages/install_os_in_usb
+if [ -d "$package_dir" ]; then
+	find "$package_dir" -type d -name __pycache__ -prune -exec rm -rf {} +
+fi
+
+exit 0

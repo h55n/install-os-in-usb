@@ -1,0 +1,38 @@
+# What packaging/windows/build.ps1 installs into its build environment, with
+# --require-hashes: everything here ends up inside, or builds, an executable
+# that always runs as administrator, so every version is pinned and every
+# file is checked against the hash PyPI published for it.
+#
+# PySide6-Essentials instead of PySide6: the program uses QtCore, QtGui and
+# QtWidgets only, and PySide6 would also pull in PySide6-Addons, a much larger
+# wheel none of which is used.  The project wheel itself is installed with
+# --no-deps for the same reason.
+#
+# To update, change the versions in the command below, run it with the build
+# Python and copy the names, versions and sha256 hashes it prints:
+#
+#   python -m pip install --dry-run --ignore-installed --only-binary :all: --report report.json \
+#       "pyinstaller==6.22.3" "PySide6-Essentials==6.12.1" "setuptools==84.2.1"
+#   python -c "import json; [print(i['metadata']['name'], i['metadata']['version'], i['download_info']['archive_info']['hashes']['sha256']) for i in json.load(open('report.json'))['install']]"
+#
+# setuptools is listed by name because it also builds the project wheel
+# (build.ps1 uses --no-build-isolation so that build is pinned too).
+
+altgraph==0.17.5 \
+    --hash=sha256:f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+pefile==2024.8.26 \
+    --hash=sha256:76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f
+pyinstaller==6.22.3 \
+    --hash=sha256:500bd58c7bf7e584a8435adccbd763a0b918d5c12b08d74ff50fd79b2915458b
+pyinstaller-hooks-contrib==2026.11 \
+    --hash=sha256:20709535dc4e30d19b1767097ce622f40e12c3112b88d084a1289d01f1183f1b
+PySide6-Essentials==6.12.1 \
+    --hash=sha256:b5b31abbf2d5c64e8b756d81b198744ef62b0a3c47f0e33ca87523fdd369a9ea
+pywin32-ctypes==0.2.3 \
+    --hash=sha256:8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8
+setuptools==84.2.1 \
+    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
+shiboken6==6.12.1 \
+    --hash=sha256:2f1946526681a6b18c5cb9bc3dd40c30d1eb1e074d5ae092ab05ecdd9b50b8ff

@@ -1,0 +1,108 @@
+﻿; Inno Setup 6 script for the Windows installer of Install OS in USB.
+;
+; Build it through packaging\windows\build.ps1, which freezes the program with
+; PyInstaller first: this script only packs the folder PyInstaller wrote.  The
+; version comes from the executable in that folder, so the installer and the
+; program it installs cannot disagree about it.
+;
+; Both paths can be overridden on the ISCC command line:
+;   /DAppDir=<folder>   the PyInstaller output (default: dist\install-os-in-usb)
+;   /DOutDir=<folder>   where the setup program is written (default: dist)
+;
+; QEMU is not bundled: the virtual-machine mode looks for it at run time, and
+; the last page offers to open its download page.
+;
+; The file is UTF-8 with a BOM, which is how the compiler knows the Italian
+; messages are UTF-8.
+
+#define AppName "Install OS in USB"
+#define AppExeName "install-os-in-usb.exe"
+#define AppPublisher "Hacking Labs APS"
+#define AppURL "https://github.com/hackinglabs-stack/install-os-in-usb"
+
+#ifndef AppDir
+  #define AppDir AddBackslash(SourcePath) + "..\..\dist\install-os-in-usb"
+#endif
+#ifndef OutDir
+  #define OutDir AddBackslash(SourcePath) + "..\..\dist"
+#endif
+
+#define AppExePath AddBackslash(AppDir) + AppExeName
+#if !FileExists(AppExePath)
+  #error install-os-in-usb.exe not found: run packaging\windows\build.ps1, or pass /DAppDir=<PyInstaller output folder>
+#endif
+#define AppVersion GetStringFileInfo(AppExePath, "ProductVersion")
+#define AppVersionNumbers GetVersionNumbersString(AppExePath)
+#if AppVersion == ""
+  #error install-os-in-usb.exe has no ProductVersion in its version resource
+#endif
+
+[Setup]
+; The AppId identifies the program across versions (upgrades, uninstall):
+; it must never change.
+AppId={{5AAC8154-F946-467E-842C-EE9489D65EEB}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher={#AppPublisher}
+AppPublisherURL={#AppURL}
+AppSupportURL={#AppURL}/issues
+AppUpdatesURL={#AppURL}/releases
+DefaultDirName={autopf}\{#AppName}
+DisableProgramGroupPage=yes
+LicenseFile=..\..\LICENSE
+; The program itself always runs as administrator, and it is installed for
+; every user of the machine under Program Files.
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Windows 10 1809: the oldest release the bundled Qt 6 supports.
+MinVersion=10.0.17763
+ShowLanguageDialog=auto
+WizardStyle=modern
+SetupIconFile=..\..\src\install_os_in_usb\resources\icon.ico
+UninstallDisplayIcon={app}\{#AppExeName}
+UninstallDisplayName={#AppName}
+OutputDir={#OutDir}
+OutputBaseFilename=install-os-in-usb-{#AppVersion}-setup
+Compression=lzma2/max
+SolidCompression=yes
+VersionInfoVersion={#AppVersionNumbers}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductName={#AppName}
+VersionInfoProductVersion={#AppVersionNumbers}
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoCompany={#AppPublisher}
+VersionInfoDescription={#AppName} Setup
+VersionInfoCopyright=Copyright (C) {#AppPublisher}. License: GPL-3.0-or-later
+
+[Languages]
+; The first entry is the fallback when the system language is neither.
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
+
+[CustomMessages]
+english.OpenQemuPage=Open the QEMU for Windows download page (QEMU is needed for the virtual-machine mode)
+italian.OpenQemuPage=Apri la pagina per scaricare QEMU per Windows (QEMU serve per la modalità macchina virtuale)
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[InstallDelete]
+; An upgrade replaces the runtime folder as a whole: a library the new build
+; no longer ships must not stay behind next to the new ones.
+Type: filesandordirs; Name: "{app}\_internal"
+
+[Files]
+Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
+
+[Run]
+; Setup is already elevated: starting the program as the same user avoids a
+; second UAC prompt for an executable that requires administrator rights.
+Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runascurrentuser
+; The browser, on the other hand, opens as the user who started Setup.
+Filename: "https://www.qemu.org/download/#windows"; Description: "{cm:OpenQemuPage}"; Flags: shellexec postinstall skipifsilent unchecked nowait runasoriginaluser

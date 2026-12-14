@@ -1,0 +1,150 @@
+name: Windows package
+
+# Builds the Windows installer and the portable zip, and starts the program
+# they contain before anyone downloads them: a frozen build can miss a module,
+# a Qt plugin or the icon and still pass every unit test, because the tests
+# run from the source tree.  On a published release the files are attached to
+# it, so Windows users never need Python or pip.
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "packaging/**"
+      - "pyproject.toml"
+      - ".github/workflows/package-windows.yml"
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and smoke-test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: packaging/windows/requirements.txt
+
+      # Same check as publish.yml, and before the build rather than after it:
+      # a release whose tag disagrees with the package must not get files
+      # that carry a different version in their names and resources.
+      - name: Check the tag matches the package version
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
+          tag="${GITHUB_REF_NAME#v}"
+          echo "tag=$tag package=$package_version"
+          if [ "$tag" != "$package_version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $package_version"
+            exit 1
+          fi
+
+      - name: Read the package version
+        id: version
+        shell: bash
+        run: |
+          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
+          echo "version=$package_version" >> "$GITHUB_OUTPUT"
+
+      # The runner image ships Inno Setup 6; installing it is only the
+      # fallback for an image that stops doing so.  The Chocolatey package
+      # carries the installer of exactly this version inside it.
+      - name: Make sure Inno Setup 6 is available
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc)) {
+            choco install innosetup --version 6.7.1 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          Write-Host "Inno Setup $((Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion)"
+
+      # The same script a developer runs locally, so CI tests the real recipe.
+      - name: Build the program folder, the zip and the installer
+        run: ./packaging/windows/build.ps1 -Python (Get-Command python).Source
+
+      # The zip is tested as a user gets it: unpacked somewhere else, away
+      # from the build folder it was made from.
+      - name: Smoke-test the portable zip
+        timeout-minutes: 10
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'portable'
+          Expand-Archive -LiteralPath "dist/install-os-in-usb-$env:VERSION-windows-x64.zip" -DestinationPath $target
+          ./packaging/windows/smoke-test.ps1 -Exe (Join-Path $target 'install-os-in-usb\install-os-in-usb.exe') -Version $env:VERSION
+
+      # Install silently into a folder with spaces in its name, as Program
+      # Files has, start the installed copy, then uninstall and make sure
+      # nothing is left behind.  Runners are already elevated, so neither the
+      # installer nor the program stops at a UAC prompt.
+      - name: Smoke-test the installer
+        timeout-minutes: 15
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $setup = (Resolve-Path -LiteralPath "dist/install-os-in-usb-$env:VERSION-setup.exe").Path
+          $dir = Join-Path $env:RUNNER_TEMP 'Install OS in USB'
+          $log = Join-Path $env:RUNNER_TEMP 'setup.log'
+          $exe = Join-Path $dir 'install-os-in-usb.exe'
+          $shortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Install OS in USB.lnk'
+
+          $p = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`"", "/LOG=`"$log`"")
+          if ($p.ExitCode -ne 0) {
+            Get-Content -LiteralPath $log -ErrorAction SilentlyContinue
+            throw "Setup exited with code $($p.ExitCode)"
+          }
+          if (-not (Test-Path -LiteralPath $shortcut)) { throw "Start menu shortcut missing: $shortcut" }
+
+          ./packaging/windows/smoke-test.ps1 -Exe $exe -Version $env:VERSION
+
+          $p = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($p.ExitCode -ne 0) { throw "Uninstall exited with code $($p.ExitCode)" }
+          # The uninstaller finishes its work from a copy of itself in %TEMP%,
+          # which can outlive the process waited for above.
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path -LiteralPath $exe) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (Test-Path -LiteralPath $exe) { throw "Uninstall left $exe behind" }
+          if (Test-Path -LiteralPath $shortcut) { throw "Uninstall left $shortcut behind" }
+          Write-Host "Installer smoke test passed"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: |
+            dist/install-os-in-usb-${{ steps.version.outputs.version }}-setup.exe
+            dist/install-os-in-usb-${{ steps.version.outputs.version }}-windows-x64.zip
+          if-no-files-found: error
+
+  attach:
+    name: Attach to the release
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      # The only job that writes to the repository, and only to add the
+      # release files; the build itself never holds this permission.
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-package
+          path: dist
+      # --clobber: re-running the workflow on the same release replaces the
+      # files instead of failing because they already exist.
+      - name: Upload the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"

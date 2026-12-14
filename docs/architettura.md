@@ -188,6 +188,9 @@ con queste due opzioni, che quindi sono un'interfaccia stabile:
   qualche riga che finisce con `OK` ed esce con 0; a qualsiasi errore stampa il
   traceback e `self-test FALLITO` ed esce con 1. Non tocca nessun disco.
 
+Una build per Windows senza console, avviata da un terminale, ha `sys.stdout` a
+`None`: le due opzioni non stampano niente e conta il codice di uscita.
+
 **I workflow dei pacchetti.** Ogni pacchetto ha il suo workflow di GitHub Actions,
 con la stessa forma:
 

@@ -86,8 +86,10 @@ sudo apt install ./install-os-in-usb_<ver>_all.deb
 **For bug reports**, `install-os-in-usb --version` prints the version and
 `install-os-in-usb --self-test` checks that the build works: it loads every module,
 checks each mode's requirements and builds the window without showing it, ending in
-`OK`. With the AppImage, run the file itself with those options. The
-**Salva registro…** button saves the log with the same information at the top.
+`OK`. With the AppImage, run the file itself with those options. The Windows
+executable has no console, so they print nothing there. On every system the
+**Salva registro…** button saves the log with the version, the system and the
+selected mode's requirements at the top.
 
 The pip route under [Installation (development)](https://github.com/hackinglabs-stack/install-os-in-usb#installation-development) stays,
 for developers and for systems without a package.

@@ -234,6 +234,27 @@ def test_windows_pip_command_is_named_with_its_full_path(host, monkeypatch):
     )
 
 
+def test_windows_pip_command_gets_its_exe_back_when_which_finds_nothing(host, monkeypatch):
+    # Python 3.11's which() ignores PATHEXT for a path with a directory part.
+    script = r"C:\Users\Mario Rossi\.venv\Scripts\install-os-in-usb"
+    host("Windows")
+    started_as(monkeypatch, script)
+    real_isfile = privileges.os.path.isfile
+    monkeypatch.setattr(
+        privileges.os.path, "isfile", lambda path: path == script + ".exe" or real_isfile(path)
+    )
+    assert privileges.launch_method() == privileges.Launch(
+        privileges.LaunchKind.COMMAND, script + ".exe"
+    )
+
+
+def test_windows_pip_command_keeps_its_path_when_no_exe_is_found(host, monkeypatch):
+    script = r"C:\Users\Mario Rossi\.venv\Scripts\install-os-in-usb"
+    host("Windows")
+    started_as(monkeypatch, script)
+    assert privileges.launch_method() == privileges.Launch(privileges.LaunchKind.COMMAND, script)
+
+
 def test_windows_python_dash_m_is_other_even_with_the_command_installed(host):
     host("Windows", {"install-os-in-usb": r"C:\Python\Scripts\install-os-in-usb.exe"})
     assert privileges.launch_method().kind is privileges.LaunchKind.OTHER

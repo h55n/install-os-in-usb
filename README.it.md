@@ -90,8 +90,9 @@ sudo apt install ./install-os-in-usb_<ver>_all.deb
 `install-os-in-usb --self-test` controlla che la build funzioni: carica tutti i
 moduli, controlla i requisiti di ogni modalità e costruisce la finestra senza
 mostrarla, finendo con `OK`. Con l'AppImage, lancia il file stesso con queste
-opzioni. Il pulsante **Salva registro…** salva il registro con le stesse
-informazioni in cima.
+opzioni. L'eseguibile per Windows non ha una console, quindi lì non stampano
+niente. Su qualsiasi sistema il pulsante **Salva registro…** salva il registro con
+in cima la versione, il sistema e i requisiti della modalità scelta.
 
 L'installazione con pip descritta in [Installazione (sviluppo)](#installazione-sviluppo)
 resta, per chi sviluppa e per i sistemi senza un pacchetto.

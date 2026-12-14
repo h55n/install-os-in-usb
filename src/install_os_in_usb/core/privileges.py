@@ -214,9 +214,11 @@ def _posix_command_path() -> str:
 def _windows_command_path() -> str:
     """Full path of the ``install-os-in-usb.exe`` that started us, or ``""``.
 
-    pip's launcher drops ``.exe`` from ``sys.argv[0]``; ``shutil.which`` puts
-    it back.  The full path matters: an administrator terminal does not have
-    the virtual environment the user activated, so the bare name may not run.
+    pip's launcher drops ``.exe`` from ``sys.argv[0]``.  ``shutil.which`` puts
+    it back from Python 3.12 on; Python 3.11's ignores ``PATHEXT`` for a path
+    with a directory part, so there the launcher's name is completed by hand.
+    The full path matters: an administrator terminal does not have the virtual
+    environment the user activated, so the bare name may not run.
     """
     argv0 = sys.argv[0] if sys.argv else ""
     name = ntpath.basename(argv0).lower()
@@ -225,7 +227,11 @@ def _windows_command_path() -> str:
     found = shutil.which(argv0)
     if found:
         return found
-    return argv0 if ntpath.isabs(argv0) else ""
+    if not ntpath.isabs(argv0):
+        return ""
+    if not name.endswith(".exe") and os.path.isfile(argv0 + ".exe"):
+        return argv0 + ".exe"
+    return argv0
 
 
 def _shell_word(path: str) -> str:
@@ -291,9 +297,12 @@ def run_as_admin_hint(launch: Launch | None = None) -> str:
                 "l'hai installato."
             )
         if launch.kind is LaunchKind.COMMAND:
+            # Windows 11 lists the Terminal, which opens PowerShell, where
+            # Windows 10 lists PowerShell itself.
             return (
                 "Chiudi il programma, apri PowerShell come amministratore (tasto destro "
-                "sul pulsante Start) e riavvialo da lì con:\n\n"
+                "sul pulsante Start, poi «Terminale (amministratore)» o «Windows "
+                "PowerShell (amministratore)») e riavvialo da lì con:\n\n"
                 + _powershell_command(launch.path)
             )
         return (

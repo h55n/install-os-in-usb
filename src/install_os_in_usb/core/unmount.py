@@ -13,6 +13,7 @@ import re
 import subprocess
 
 from install_os_in_usb.backends.base import BackendError
+from install_os_in_usb.core import proc
 
 _WINDOWS_DEVICE_RE = re.compile(r"PhysicalDrive(\d+)$", re.IGNORECASE)
 
@@ -31,6 +32,7 @@ def partitions_of(device: str) -> list[str]:
             text=True,
             check=True,
             timeout=_TIMEOUT_S,
+            creationflags=proc.no_window_flags(),
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return []
@@ -61,6 +63,7 @@ def mounted_partitions(device: str) -> list[str]:
             text=True,
             check=True,
             timeout=_TIMEOUT_S,
+            creationflags=proc.no_window_flags(),
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return []
@@ -99,6 +102,7 @@ def _unmount_linux_partition(partition: str) -> bool:
                 text=True,
                 timeout=_TIMEOUT_S,
                 check=False,
+                creationflags=proc.no_window_flags(),
             )
         except (OSError, subprocess.SubprocessError):
             continue
@@ -153,6 +157,7 @@ def _set_windows_disk_offline(number: int, offline: bool) -> subprocess.Complete
         text=True,
         timeout=_TIMEOUT_S,
         check=False,
+        creationflags=proc.no_window_flags(),
     )
 
 

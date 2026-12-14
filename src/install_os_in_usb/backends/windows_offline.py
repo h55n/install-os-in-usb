@@ -49,7 +49,7 @@ from install_os_in_usb.backends.base import (
     ProgressCallback,
     Requirement,
 )
-from install_os_in_usb.core import disks, esp, privileges, unmount
+from install_os_in_usb.core import disks, esp, privileges, proc, unmount
 
 ESP_SIZE_MB = 300
 MSR_SIZE_MB = 16
@@ -501,6 +501,7 @@ class WindowsOfflineBackend:
                 text=True,
                 encoding=_console_encoding(),
                 errors="replace",
+                creationflags=proc.no_window_flags(),
             )
         except OSError as exc:
             raise BackendError(f"Impossibile eseguire {argv[0]}: {exc}") from exc

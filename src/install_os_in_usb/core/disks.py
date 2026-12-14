@@ -49,10 +49,14 @@ SYSTEM_MOUNTPOINTS: frozenset[str] = frozenset(
     }
 )
 
-# The smallest drive worth erasing for each mode, whatever the ISO size.
-# Windows needs more room than a Linux system once it is unpacked.
-_MIN_DISK_BYTES = {InstallMode.WINDOWS_OFFLINE: 32 * GB}
-_DEFAULT_MIN_DISK_BYTES = 16 * GB
+# The smallest drive worth erasing for each mode, whatever the ISO size, as
+# the size printed on the drive.  Windows needs more room than a Linux system
+# once it is unpacked.
+_MIN_DISK_GB = {InstallMode.WINDOWS_OFFLINE: 32}
+_DEFAULT_MIN_DISK_GB = 16
+# A stick sold as "16 GB" reports less than 16e9 bytes (15.4-15.9e9 is
+# typical), so the floor accepts anything a shop would sell as that size.
+_LABEL_TOLERANCE = 0.9
 # An installed system is larger than the compressed image it came from.
 _ISO_SIZE_FACTOR = 3
 
@@ -114,15 +118,31 @@ def holds_system_mount(node: dict) -> bool:
     return any(holds_system_mount(child) for child in node.get("children") or [])
 
 
+def _lsblk_tree() -> list[dict]:
+    """The block device tree with every mount point of every device.
+
+    MOUNTPOINT alone shows one mount point per device: a btrfs partition
+    mounted at / and /home may show only /home.  MOUNTPOINTS (util-linux
+    2.37+) has them all; older lsblk rejects the column, so it is asked for
+    first and dropped when refused.
+    """
+    columns = "NAME,MODEL,SIZE,RM,TRAN,TYPE,SERIAL,MOUNTPOINT"
+    for extra in (",MOUNTPOINTS", ""):
+        try:
+            out = subprocess.run(
+                ["lsblk", "-J", "-b", "-o", columns + extra],
+                capture_output=True, text=True, check=True, timeout=_TIMEOUT_S,
+            ).stdout
+            return json.loads(out).get("blockdevices", [])
+        except subprocess.CalledProcessError:
+            continue
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            return []
+    return []
+
+
 def _linux_disks() -> list[Disk]:
-    try:
-        out = subprocess.run(
-            ["lsblk", "-J", "-b", "-o", "NAME,MODEL,SIZE,RM,TRAN,TYPE,SERIAL,MOUNTPOINT"],
-            capture_output=True, text=True, check=True, timeout=_TIMEOUT_S,
-        ).stdout
-        tree = json.loads(out).get("blockdevices", [])
-    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
-        return []
+    tree = _lsblk_tree()
     disks: list[Disk] = []
     for dev in tree:
         if dev.get("type") != "disk":
@@ -171,6 +191,30 @@ def _linux_disks_holding(path: str) -> set[str]:
             walk(os.path.join(slaves, child), depth + 1)
 
     walk(sys_path)
+    return found or _linux_disks_by_findmnt(path)
+
+
+def _linux_disks_by_findmnt(path: str) -> set[str]:
+    """Second opinion for filesystems with no block device number (btrfs)."""
+    try:
+        source = subprocess.run(
+            ["findmnt", "-n", "-o", "SOURCE", "--target", path],
+            capture_output=True, text=True, check=False, timeout=_TIMEOUT_S,
+        ).stdout.strip()
+        source = source.split("[", 1)[0]  # btrfs adds "[/@subvolume]"
+        if not source.startswith("/dev/"):
+            return set()
+        out = subprocess.run(
+            ["lsblk", "-n", "-l", "-s", "-o", "PATH,TYPE", source],
+            capture_output=True, text=True, check=False, timeout=_TIMEOUT_S,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    found: set[str] = set()
+    for line in out.splitlines():
+        path_and_type = line.split()
+        if path_and_type[1:] == ["disk"]:
+            found.add(path_and_type[0])
     return found
 
 
@@ -253,10 +297,19 @@ def format_gb(size_bytes: int) -> str:
     return text.replace(".", ",")
 
 
+def _floor_gb(mode: InstallMode) -> int:
+    return _MIN_DISK_GB.get(mode, _DEFAULT_MIN_DISK_GB)
+
+
 def required_disk_bytes(iso_size: int, mode: InstallMode) -> int:
     """The smallest drive this ISO can be installed on in ``mode``."""
-    floor = _MIN_DISK_BYTES.get(mode, _DEFAULT_MIN_DISK_BYTES)
+    floor = int(_floor_gb(mode) * GB * _LABEL_TOLERANCE)
     return max(iso_size * _ISO_SIZE_FACTOR, floor)
+
+
+def required_label_gb(iso_size: int, mode: InstallMode) -> int:
+    """The same minimum, as the size printed on a drive."""
+    return max(math.ceil(iso_size * _ISO_SIZE_FACTOR / GB), _floor_gb(mode))
 
 
 def check_capacity(iso_size: int, disk: Disk, mode: InstallMode) -> None:
@@ -268,9 +321,8 @@ def check_capacity(iso_size: int, disk: Disk, mode: InstallMode) -> None:
     size = disk.identity().size_bytes
     if size <= 0:
         return  # unknown size: nothing honest to compare
-    required = required_disk_bytes(iso_size, mode)
-    if size < required:
-        needed = math.ceil(required / GB)
+    if size < required_disk_bytes(iso_size, mode):
+        needed = required_label_gb(iso_size, mode)
         raise BackendError(
             f"Il disco {disk.device} è troppo piccolo: servono almeno {needed} GB, "
             f"il disco ne ha {format_gb(size)}."

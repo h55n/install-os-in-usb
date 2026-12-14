@@ -163,7 +163,9 @@ class MainWindow(QMainWindow):
         self.show_password_check.toggled.connect(self._on_show_password)
         form.addRow(self.show_password_check)
         self.hostname_edit = QLineEdit()
-        self.hostname_edit.setPlaceholderText("come il nome utente, se lasciato vuoto")
+        self.hostname_edit.setPlaceholderText(
+            "se vuoto: il nome utente (con Windows: nomeutente-PC)"
+        )
         form.addRow("Nome del computer:", self.hostname_edit)
         self.locale_combo = QComboBox()
         self.locale_combo.setEditable(True)

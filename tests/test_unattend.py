@@ -144,9 +144,17 @@ def test_an_unknown_time_zone_is_refused_with_examples():
 
 
 def test_computer_name_falls_back_to_a_clean_user_name():
-    assert unattend.computer_name(UserSettings(username="mario.rossi_99")) == "mariorossi99"
+    # Never the user name itself: Windows refuses an account named like the PC.
+    assert unattend.computer_name(UserSettings(username="mario")) == "mario-PC"
+    assert unattend.computer_name(UserSettings(username="mario.rossi_99")) == "mariorossi99-PC"
+    assert len(unattend.computer_name(UserSettings(username="x" * 20))) == 15
     assert unattend.computer_name(UserSettings(username="mario", hostname="pc-1")) == "pc-1"
     assert unattend.computer_name(UserSettings(username="1234")) == "PC-USB"
+
+
+def test_a_computer_named_like_the_account_is_refused():
+    with pytest.raises(BackendError, match="stesso nome"):
+        unattend.validate_windows_settings(valid_settings(username="Mario", hostname="mario"))
 
 
 def valid_settings(**overrides) -> UserSettings:

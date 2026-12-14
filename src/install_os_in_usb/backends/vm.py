@@ -492,9 +492,12 @@ class VmBackend:
 
         progress(10, f"Preparazione del disco {request.disk_device}…")
         disks.ensure_unchanged(request.disk_device, request.expected_disk)
-        released = unmount.release_disk(request.disk_device)
+        # Remembered before the call: on Windows release_disk() can take the
+        # disk offline and then fail on its second step, and a disk left
+        # offline must still be given back.  Giving back a disk that was
+        # never taken is harmless.
         self._released_device = request.disk_device
-        for line in released:
+        for line in unmount.release_disk(request.disk_device):
             progress(None, line)
         if self._cancelled:
             return 0
@@ -547,10 +550,23 @@ class VmBackend:
                 "Controlla il registro qui sopra per i dettagli."
             )
         progress(95, "Controllo dei file di avvio per gli altri PC…")
-        for line in esp.ensure_fallback_loader(request.disk_device):
+        for line in self._check_boot_files(request):
             progress(None, line)
         progress(100, "Macchina virtuale chiusa. Il disco è pronto per l'avvio.")
         return code
+
+    @staticmethod
+    def _check_boot_files(request: InstallRequest) -> list[str]:
+        """Check the removable media path, if the device is still that drive.
+
+        The virtual machine can run for hours; a drive unplugged and replaced
+        in the meantime must not get a bootloader copied onto it.
+        """
+        try:
+            disks.ensure_unchanged(request.disk_device, request.expected_disk)
+        except BackendError as exc:
+            return [f"Controllo dei file di avvio saltato: {exc}"]
+        return esp.ensure_fallback_loader(request.disk_device)
 
     def _prepare_answers(self, request: InstallRequest, progress: ProgressCallback) -> str | None:
         """Write the answer-file stick for a Windows ISO; ``None`` for any other."""

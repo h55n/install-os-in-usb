@@ -225,12 +225,27 @@ def make_disk(size_bytes: int, **kwargs) -> disks.Disk:
 
 
 def test_required_size_is_three_times_the_iso_with_a_floor():
-    assert disks.required_disk_bytes(1 * disks.GB, disks.InstallMode.VM) == 16 * disks.GB
+    assert disks.required_label_gb(1 * disks.GB, disks.InstallMode.VM) == 16
     assert disks.required_disk_bytes(6 * disks.GB, disks.InstallMode.VM) == 18 * disks.GB
-    assert (
-        disks.required_disk_bytes(1 * disks.GB, disks.InstallMode.WINDOWS_OFFLINE)
-        == 32 * disks.GB
-    )
+    assert disks.required_label_gb(6 * disks.GB, disks.InstallMode.VM) == 18
+    assert disks.required_label_gb(1 * disks.GB, disks.InstallMode.WINDOWS_OFFLINE) == 32
+
+
+@pytest.mark.parametrize(
+    ("size", "mode"),
+    [
+        (15_400_000_000, disks.InstallMode.VM),  # a stick sold as "16 GB"
+        (15_400_000_000, disks.InstallMode.LINUX_OFFLINE),
+        (30_700_000_000, disks.InstallMode.WINDOWS_OFFLINE),  # sold as "32 GB"
+    ],
+)
+def test_drives_sold_at_the_minimum_size_are_accepted(size, mode):
+    disks.check_capacity(1 * disks.GB, make_disk(size), mode)
+
+
+def test_a_drive_well_below_the_floor_names_the_label_size():
+    with pytest.raises(disks.BackendError, match="servono almeno 16 GB, il disco ne ha 8"):
+        disks.check_capacity(1 * disks.GB, make_disk(8 * disks.GB), disks.InstallMode.VM)
 
 
 def test_a_drive_of_exactly_the_required_size_is_accepted():
@@ -347,3 +362,52 @@ def test_ensure_unchanged_refuses_an_unplugged_drive():
 def test_ensure_unchanged_without_an_expectation_does_nothing(monkeypatch):
     monkeypatch.setattr(disks, "list_removable_disks", list)
     disks.ensure_unchanged("/dev/sdz", None)
+
+
+
+def test_lsblk_is_asked_for_every_mount_point_first(monkeypatch):
+    calls: list[list[str]] = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        if "MOUNTPOINTS" in cmd[-1]:
+            raise subprocess.CalledProcessError(1, cmd, "", "unknown column: MOUNTPOINTS")
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(LSBLK_OUTPUT), stderr="")
+
+    monkeypatch.setattr(disks.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(disks.subprocess, "run", run)
+    # An older lsblk refuses MOUNTPOINTS: the listing is asked again without it.
+    assert [d.device for d in disks.list_removable_disks()] == ["/dev/sdb", "/dev/sdc"]
+    assert "MOUNTPOINTS" in calls[0][-1]
+    assert "MOUNTPOINTS" not in calls[1][-1]
+
+
+def test_a_btrfs_root_listed_only_in_mountpoints_is_hidden(monkeypatch):
+    fake_lsblk(monkeypatch, {"blockdevices": [
+        {"name": "sdb", "model": "USB SSD", "size": 500000000000, "rm": False, "tran": "usb",
+         "type": "disk", "children": [
+             {"name": "sdb1", "type": "part", "mountpoint": "/home",
+              "mountpoints": ["/home", "/"]},
+         ]},
+    ]})
+    assert disks.list_removable_disks() == []
+
+
+def test_disks_holding_asks_findmnt_when_sysfs_has_no_answer(monkeypatch):
+    # btrfs gives files an anonymous device number with no /sys/dev/block entry.
+    def run(cmd, **kwargs):
+        if cmd[0] == "findmnt":
+            return subprocess.CompletedProcess(cmd, 0, "/dev/sdb2[/@home]\n", "")
+        return subprocess.CompletedProcess(cmd, 0, "/dev/sdb2 part\n/dev/sdb  disk\n", "")
+
+    monkeypatch.setattr(disks.subprocess, "run", run)
+    assert disks._linux_disks_by_findmnt("/home/mario/x.iso") == {"/dev/sdb"}
+
+
+def test_disks_holding_by_findmnt_ignores_network_and_virtual_filesystems(monkeypatch):
+    monkeypatch.setattr(
+        disks.subprocess,
+        "run",
+        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "server:/export\n", ""),
+    )
+    assert disks._linux_disks_by_findmnt("/mnt/nfs/x.iso") == set()

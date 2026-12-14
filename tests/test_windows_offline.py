@@ -582,3 +582,95 @@ def test_powershell_stops_at_the_first_error(monkeypatch):
     monkeypatch.setattr(backend, "_run_command", lambda argv, on_line=None: seen.append(argv) or "")
     backend._powershell("Get-DiskImage -ImagePath 'x'")
     assert seen[0][-1].startswith("$ErrorActionPreference = 'Stop'; ")
+
+
+
+# ----------------------------------------------------------------------
+# Review fixes
+# ----------------------------------------------------------------------
+def test_an_iso_mounted_without_a_letter_is_still_closed(monkeypatch):
+    backend = wo.WindowsOfflineBackend()
+    monkeypatch.setattr(backend, "_powershell", lambda script: "False|")
+    with pytest.raises(BackendError, match="lettera"):
+        backend._mount_iso("C:\\iso\\win11.iso")
+    assert backend._mounted_iso is not None
+
+
+def test_the_iso_path_is_normalised_for_windows(monkeypatch):
+    backend = wo.WindowsOfflineBackend()
+    scripts: list[str] = []
+    monkeypatch.setattr(backend, "_powershell", lambda s: scripts.append(s) or "False|E")
+    backend._mount_iso("C:/iso/win11.iso")
+    assert backend._mounted_iso == os.path.normpath("C:/iso/win11.iso")
+
+
+def test_letters_are_not_taken_back_when_diskpart_failed(orchestration, monkeypatch):
+    backend = orchestration["backend"]
+    original = backend._run_command
+
+    def failing_diskpart(argv, on_line=None):
+        if argv[0] == "diskpart" and "clean" in orchestration["written"][argv[-1]]:
+            orchestration["commands"].append(list(argv))
+            raise BackendError("diskpart: il disco è in uso")
+        return original(argv, on_line)
+
+    monkeypatch.setattr(backend, "_run_command", failing_diskpart)
+    with pytest.raises(BackendError, match="in uso"):
+        run_collecting(orchestration)
+    assert orchestration["diskpart"] == []  # no removal script was ever run
+
+
+def test_the_volumes_are_flushed_before_completion(orchestration):
+    run_collecting(orchestration)
+    scripts = [c[1] for c in orchestration["commands"] if c[0] == "powershell"]
+    assert any("Write-VolumeCache -DriveLetter S,W" in s for s in scripts)
+
+
+def test_a_failed_flush_tells_the_user_to_eject_safely(orchestration, monkeypatch):
+    backend = orchestration["backend"]
+    original = backend._powershell
+
+    def powershell(script):
+        if "Write-VolumeCache" in script:
+            raise BackendError("accesso negato")
+        return original(script)
+
+    monkeypatch.setattr(backend, "_powershell", powershell)
+    code, events = run_collecting(orchestration)
+    assert code == 0
+    assert any("Rimozione sicura" in text for _, text in events)
+
+
+def test_the_images_own_bcdboot_is_preferred(tmp_path):
+    windows = tmp_path / "Windows"
+    assert wo.image_bcdboot(str(windows)) == "bcdboot"
+    (windows / "System32").mkdir(parents=True)
+    (windows / "System32" / "bcdboot.exe").write_bytes(b"MZ")
+    assert wo.image_bcdboot(str(windows)) == str(windows / "System32" / "bcdboot.exe")
+
+
+def test_cancel_during_cleanup_does_not_interrupt_it(orchestration, monkeypatch):
+    backend = orchestration["backend"]
+    original = backend._powershell
+
+    def powershell(script):
+        if "Dismount-DiskImage" in script:
+            backend.cancel()  # the user clicks Cancel while we tidy up
+            backend._check_cancelled()  # must not raise during cleanup
+        return original(script)
+
+    monkeypatch.setattr(backend, "_powershell", powershell)
+    code, _ = run_collecting(orchestration)
+    assert code == 0
+    assert backend._workdir is None
+    assert any("Dismount-DiskImage" in c[1] for c in orchestration["commands"]
+               if c[0] == "powershell")
+
+
+def test_letters_still_assigned_after_cleanup_are_reported(orchestration, monkeypatch):
+    real_exists = os.path.exists
+    monkeypatch.setattr(
+        wo.os.path, "exists", lambda p: p == "S:\\" or (p != "W:\\" and real_exists(p))
+    )
+    _, events = run_collecting(orchestration)
+    assert any("restano assegnate le lettere S:" in text for _, text in events)

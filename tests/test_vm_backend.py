@@ -543,17 +543,19 @@ def test_a_normal_run_gives_the_disk_back_exactly_once(patched_vm, monkeypatch, 
     assert restored == ["/dev/sdz"]
 
 
-def test_a_failed_release_is_not_undone(patched_vm, monkeypatch, fake_iso):
+def test_a_half_failed_release_is_still_given_back(patched_vm, monkeypatch, fake_iso):
+    # On Windows release_disk() takes the disk offline, then clears read-only:
+    # if the second step fails the disk is already offline and must come back.
     restored: list[str] = []
     monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: restored.append(device) or [])
 
-    def refuse(device):
-        raise BackendError("Impossibile smontare")
+    def offline_then_fail(device):
+        raise BackendError("Impossibile mettere offline il disco 3")
 
-    monkeypatch.setattr(vm.unmount, "release_disk", refuse)
+    monkeypatch.setattr(vm.unmount, "release_disk", offline_then_fail)
     with pytest.raises(BackendError):
         patched_vm.run(make_request(fake_iso), lambda p, m: None)
-    assert restored == []
+    assert restored == ["/dev/sdz"]
 
 
 def test_run_puts_a_windows_disk_back_online(patched_vm, monkeypatch, fake_iso):
@@ -818,3 +820,25 @@ def test_the_boot_files_are_not_checked_after_a_failure(patched_vm, monkeypatch,
     with pytest.raises(BackendError):
         patched_vm.run(make_request(fake_iso), lambda p, m: None)
     assert checked == []
+
+
+
+def test_the_boot_files_are_not_touched_if_the_drive_changed_meanwhile(
+    patched_vm, monkeypatch, fake_iso
+):
+    from install_os_in_usb.backends.base import DiskIdentity
+    from install_os_in_usb.core.disks import Disk
+
+    picked = DiskIdentity(model="Chiavetta", size_bytes=32 * 10**9)
+    listings = [
+        [Disk(device="/dev/sdz", model="Chiavetta", size_gb=32.0, removable=True)],
+        [Disk(device="/dev/sdz", model="Altro disco", size_gb=500.0, removable=True)],
+    ]
+    monkeypatch.setattr(vm.disks, "list_removable_disks", lambda: listings.pop(0))
+    checked: list[str] = []
+    monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda d: checked.append(d) or [])
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    messages: list[str] = []
+    patched_vm.run(make_request(fake_iso, expected_disk=picked), lambda p, m: messages.append(m))
+    assert checked == []
+    assert any("Controllo dei file di avvio saltato" in m for m in messages)

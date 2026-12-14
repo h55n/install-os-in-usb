@@ -129,6 +129,7 @@ _RESERVED_ACCOUNTS = {
 _MAX_ACCOUNT_LENGTH = 20
 _MAX_FULL_NAME_LENGTH = 256
 _FIRST_PRINTABLE = 32
+_MAX_COMPUTER_NAME = 15
 # NetBIOS computer names: 1-15 letters, digits and hyphens, not only digits.
 _COMPUTER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,15}$")
 
@@ -156,11 +157,15 @@ def windows_time_zone(timezone: str) -> str:
 
 
 def computer_name(settings: UserSettings) -> str:
-    """The NetBIOS computer name, falling back to a cleaned-up user name."""
+    """The NetBIOS computer name, derived from the user name when left empty.
+
+    Windows refuses an account named like the computer, so the derived name
+    is ``<user>-PC`` rather than the user name itself.
+    """
     if settings.hostname:
         return settings.hostname
-    cleaned = re.sub(r"[^A-Za-z0-9-]", "", settings.username)[:15]
-    return cleaned if cleaned and not cleaned.isdigit() else "PC-USB"
+    cleaned = re.sub(r"[^A-Za-z0-9-]", "", settings.username)[: _MAX_COMPUTER_NAME - 3]
+    return f"{cleaned}-PC" if cleaned and not cleaned.isdigit() else "PC-USB"
 
 
 def validate_windows_settings(settings: UserSettings) -> None:
@@ -185,6 +190,11 @@ def validate_windows_settings(settings: UserSettings) -> None:
         raise BackendError(
             f"Nome del computer non valido per Windows: {host} (da 1 a 15 lettere, "
             "cifre o trattini, non solo cifre)."
+        )
+    if host.lower() == name.lower():
+        raise BackendError(
+            "Windows non accetta un account con lo stesso nome del computer: "
+            "cambia il nome del computer o il nome utente."
         )
     full_name = settings.full_name
     if any(c in full_name for c in "\r\n") or len(full_name) > _MAX_FULL_NAME_LENGTH:

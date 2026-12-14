@@ -196,12 +196,21 @@ def _linux_mounted(partition: str) -> Iterator[str]:
         yield current
         return
     result = _run(["udisksctl", "mount", "-b", partition, "--no-user-interaction"])
-    match = _MOUNTED_AT_RE.search((result.stdout or "").strip())
-    if result.returncode != 0 or not match:
+    if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         raise BackendError(f"impossibile montare {partition}: {detail}")
     try:
-        yield match.group(1)
+        match = _MOUNTED_AT_RE.search((result.stdout or "").strip())
+        # The message may be worded differently in another version: ask
+        # lsblk where it went rather than give up with the ESP mounted.
+        mountpoint = (
+            match.group(1)
+            if match
+            else _run(["lsblk", "-no", "MOUNTPOINT", partition]).stdout.strip()
+        )
+        if not mountpoint:
+            raise BackendError(f"{partition} montata, ma non si sa dove")
+        yield mountpoint
     finally:
         _run(["udisksctl", "unmount", "-b", partition, "--no-user-interaction"])
 
@@ -226,7 +235,7 @@ def _windows_mounted(device: str) -> Iterator[str | None]:
         yield None
         return
     folder = tempfile.mkdtemp(prefix="install-os-in-usb-esp-")
-    access = folder.rstrip("\\") + "\\"
+    access = (folder.rstrip("\\") + "\\").replace("'", "''")
     target = f"-DiskNumber {number} -PartitionNumber {found} -AccessPath '{access}'"
     result = _powershell(f"Add-PartitionAccessPath {target}")
     if result.returncode != 0:

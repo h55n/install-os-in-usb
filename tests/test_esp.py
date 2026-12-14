@@ -188,3 +188,30 @@ def test_linux_mount_failure_is_an_error(monkeypatch):
     })
     with pytest.raises(esp.BackendError, match="Not authorized"), esp._linux_mounted("/dev/sdz1"):
         pass
+
+
+
+def test_linux_mount_finds_the_mount_point_when_the_message_is_unexpected(monkeypatch):
+    answers = iter(["\n", "/media/mario/ESP\n"])
+
+    def run(command, **kwargs):
+        if command[:2] == ["lsblk", "-no"]:
+            return subprocess.CompletedProcess(command, 0, next(answers), "")
+        if command[:2] == ["udisksctl", "mount"]:
+            return subprocess.CompletedProcess(command, 0, "Montato /dev/sdz1 in ESP\n", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(esp.subprocess, "run", lambda c, **k: calls.append(c) or run(c))
+    with esp._linux_mounted("/dev/sdz1") as root:
+        assert root == "/media/mario/ESP"
+    assert ["udisksctl", "unmount", "-b", "/dev/sdz1", "--no-user-interaction"] in calls
+
+
+def test_linux_mount_never_leaves_the_esp_mounted_when_lost(monkeypatch):
+    calls = fake_run(monkeypatch, {
+        "udisksctl mount": subprocess.CompletedProcess([], 0, "???\n", ""),
+    })
+    with pytest.raises(esp.BackendError), esp._linux_mounted("/dev/sdz1"):
+        pass
+    assert ["udisksctl", "unmount", "-b", "/dev/sdz1", "--no-user-interaction"] in calls

@@ -147,14 +147,27 @@ def apply_unattend_command(target: str, answer_file: str) -> list[str]:
     return ["dism", f"/Image:{target}", f"/Apply-Unattend:{answer_file}"]
 
 
-def bcdboot_command(windows_dir: str, esp_letter: str, language: str) -> list[str]:
+def bcdboot_command(
+    windows_dir: str, esp_letter: str, language: str, tool: str = "bcdboot"
+) -> list[str]:
     """Boot files on the drive's ESP, no boot entry on this machine.
 
     With ``/s`` bcdboot writes to the named partition and relies on the
     firmware opening ``EFI\\BOOT\\BOOTX64.EFI`` - Microsoft documents it for
     "a drive that will be booted on another computer".
     """
-    return ["bcdboot", windows_dir, "/s", f"{esp_letter}:", "/f", "UEFI", "/l", language]
+    return [tool, windows_dir, "/s", f"{esp_letter}:", "/f", "UEFI", "/l", language]
+
+
+def image_bcdboot(windows_dir: str) -> str:
+    """The applied image's own bcdboot, falling back to this machine's.
+
+    Microsoft's deployment scripts run ``W:\\Windows\\System32\\bcdboot.exe``:
+    the boot files then match the Windows being installed, not an older
+    Windows that happens to run this program.
+    """
+    own = os.path.join(windows_dir, "System32", "bcdboot.exe")
+    return own if os.path.isfile(own) else "bcdboot"
 
 
 def parse_images(output: str) -> list[WimImage]:
@@ -354,6 +367,9 @@ class WindowsOfflineBackend:
     def __init__(self) -> None:
         self._process: subprocess.Popen[str] | None = None
         self._cancelled = False
+        # While tidying up, a click on Cancel must not interrupt the commands
+        # that give the letters back and close the ISO.
+        self._cleaning = False
         self._workdir: str | None = None
         self._mounted_iso: str | None = None
         self._letters: list[str] = []
@@ -366,6 +382,8 @@ class WindowsOfflineBackend:
     def cancel(self) -> None:
         """Stop the run; safe from another thread and before anything started."""
         self._cancelled = True
+        if self._cleaning:
+            return
         process = self._process
         if process is None or process.poll() is not None:
             return
@@ -421,9 +439,11 @@ class WindowsOfflineBackend:
         esp_letter, windows_letter = pick_letters(used_drive_letters())
         progress(6, f"Preparazione del disco {request.disk_device}…")
         disks.ensure_unchanged(request.disk_device, request.expected_disk)
-        self._letters = [esp_letter, windows_letter]
         progress(8, "Creazione delle partizioni (GPT: EFI, MSR, Windows)…")
         self._diskpart(diskpart_script(disk_number, esp_letter, windows_letter))
+        # Only now are the letters certainly ours: if diskpart stopped before
+        # assigning them, cleanup must not take them from another volume.
+        self._letters = [esp_letter, windows_letter]
         target = f"{windows_letter}:\\"
 
         progress(APPLY_LOW, f"Copia di {chosen.name} sul disco (la parte più lunga)…")
@@ -442,11 +462,17 @@ class WindowsOfflineBackend:
 
         progress(90, "Scrittura dei file di avvio UEFI (bcdboot)…")
         windows_dir = os.path.join(target, "Windows")
-        self._run_command(bcdboot_command(windows_dir, esp_letter, account.ui_language))
+        self._run_command(
+            bcdboot_command(
+                windows_dir, esp_letter, account.ui_language, image_bcdboot(windows_dir)
+            )
+        )
         progress(94, "Controllo dell'avvio su altri PC…")
         for line in esp.repair_fallback(f"{esp_letter}:\\"):
             progress(None, line)
 
+        progress(96, "Scrittura dei dati rimasti in memoria sul disco…")
+        self._flush(progress)
         progress(97, "Pulizia…")
         progress(
             100,
@@ -459,7 +485,7 @@ class WindowsOfflineBackend:
     # Thin wrappers: the only code that touches the machine
     # ------------------------------------------------------------------
     def _check_cancelled(self) -> None:
-        if self._cancelled:
+        if self._cancelled and not self._cleaning:
             raise _Cancelled
 
     def _run_command(
@@ -488,8 +514,7 @@ class WindowsOfflineBackend:
                 on_line(None, line)
         code = process.wait()
         self._process = None
-        if self._cancelled:
-            raise _Cancelled
+        self._check_cancelled()
         output = "\n".join(lines).strip()
         if code != 0:
             raise BackendError(
@@ -532,18 +557,25 @@ class WindowsOfflineBackend:
         self._run_command(apply_image_command(image, index, target), on_line)
 
     def _mount_iso(self, iso_path: str) -> str:
-        """Mount the ISO (or reuse it if the user already opened it)."""
+        """Mount the ISO (or reuse it if the user already opened it).
+
+        The path is normalised first: Qt hands out ``C:/...`` and Windows keeps
+        track of attached images by their ``C:\\...`` spelling.
+        """
+        iso_path = os.path.normpath(iso_path)
         quoted = iso_path.replace("'", "''")
         output = self._powershell(
             f"$i = Get-DiskImage -ImagePath '{quoted}'; $was = $i.Attached; "
             f"if (-not $was) {{ $i = Mount-DiskImage -ImagePath '{quoted}' -PassThru }}; "
             "$l = ($i | Get-Volume).DriveLetter; \"$was|$l\""
         )
-        was_attached, _, letter = output.strip().splitlines()[-1].partition("|")
+        lines = output.strip().splitlines() or [""]
+        was_attached, _, letter = lines[-1].partition("|")
+        if was_attached.strip().lower() != "true":
+            # Ours to close, even if what follows fails.
+            self._mounted_iso = iso_path
         if not letter.strip():
             raise BackendError("La ISO è stata aperta ma Windows non le ha dato una lettera.")
-        if was_attached.strip().lower() != "true":
-            self._mounted_iso = iso_path
         return f"{letter.strip()}:\\"
 
     def _list_images(self, image: str) -> list[WimImage]:
@@ -573,6 +605,22 @@ class WindowsOfflineBackend:
         except OSError as exc:
             raise BackendError(f"Impossibile scrivere {path}: {exc}") from exc
 
+    def _flush(self, progress: ProgressCallback) -> None:
+        """Write what Windows still holds in memory to the drive.
+
+        Users unplug as soon as the window says "completed"; removing the
+        drive letters does not flush the volumes.
+        """
+        letters = ",".join(self._letters)
+        try:
+            self._powershell(f"Write-VolumeCache -DriveLetter {letters}")
+        except BackendError as exc:
+            progress(
+                None,
+                f"Attenzione: scrittura della cache non riuscita ({exc}). Prima di "
+                "scollegare il disco usa «Rimozione sicura dell'hardware».",
+            )
+
     # ------------------------------------------------------------------
     def _cleanup(self, progress: ProgressCallback) -> None:
         """Give the letters back, close the ISO, remove the work directory.
@@ -580,13 +628,22 @@ class WindowsOfflineBackend:
         Reports instead of raising: a failure to tidy up must not mask the
         result of the installation.
         """
-        cancelled = self._cancelled
-        self._cancelled = False  # let the tidy-up commands run after a cancel
+        self._cleaning = True
         if self._letters and self._workdir:
             try:
                 self._diskpart(remove_letters_script(self._letters))
             except BackendError as exc:
                 progress(None, f"Attenzione: lettere di unità non rimosse: {exc}")
+            # Every removal line is "noerr", so diskpart cannot say which
+            # one failed: look instead.
+            left = [letter for letter in self._letters if os.path.exists(f"{letter}:\\")]
+            if left:
+                progress(
+                    None,
+                    "Attenzione: restano assegnate le lettere "
+                    + ", ".join(f"{letter}:" for letter in left)
+                    + ". Spariranno scollegando il disco.",
+                )
         if self._mounted_iso:
             quoted = self._mounted_iso.replace("'", "''")
             try:
@@ -595,7 +652,7 @@ class WindowsOfflineBackend:
                 progress(None, f"Attenzione: la ISO è rimasta aperta: {exc}")
         if self._workdir:
             shutil.rmtree(self._workdir, ignore_errors=True)
-        self._cancelled = cancelled
+        self._cleaning = False
         self._workdir = None
         self._mounted_iso = None
         self._letters = []

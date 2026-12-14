@@ -10,6 +10,13 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+## [0.3.0] – 2026-12-14
+
+**Beta.** The program erases the drive you point it at and has not yet been run on
+real hardware by anyone; the new offline Windows mode least of all. Use it only with
+drives and data you can afford to lose, and please
+[report what happens](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1).
+
 ### Added
 
 - **Offline Windows mode**, the engine behind v0.3 ([#15](https://github.com/hackinglabs-stack/install-os-in-usb/issues/15)). From a Windows host,
@@ -84,6 +91,17 @@ Planned work is tracked in the
 - lsblk's older `"0"`/`"1"` flags were read as true.
 - 20 offline-Linux tests failed on Windows machines without Developer Mode, because
   they created a real symlink.
+
+### Notes
+
+- Nothing in this release has been run on real hardware. The command lines, answer
+  files, partition plans and orchestration are covered by 481 tests, none of which
+  needs a real drive, administrator rights or a network; the FAT12 answer-file image
+  was also checked by mounting it with Linux's vfat driver.
+- Offline Windows mode runs from Windows hosts only. From Linux, Windows installs
+  through VM mode.
+- The README previews were rendered before this release and do not show the
+  **Edizione di Windows** field or the **Salva registro…** button.
 
 ## [0.2.0] – 2026-12-14
 
@@ -169,6 +187,7 @@ so never point it at a drive whose contents matter.
 Thank you to [@flaviomartil](https://github.com/flaviomartil), the project's first
 external contributor.
 
-[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hackinglabs-stack/install-os-in-usb/releases/tag/v0.1.0

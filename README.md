@@ -11,7 +11,7 @@
 Install a complete operating system (Windows or Linux) on an external USB drive
 starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical interface.
 
-> ## ⚠ BETA — v0.2.0, under development and testing
+> ## ⚠ BETA — v0.3.0, under development and testing
 >
 > **This program erases the drive you point it at, and it has not yet been run on
 > real hardware by anyone.** Use it only with drives and data you can afford to

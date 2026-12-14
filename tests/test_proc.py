@@ -258,6 +258,9 @@ def _aliases(tree: ast.AST, module: str) -> tuple[set[str], dict[str, str]]:
             for alias in node.names:
                 if alias.name == module:
                     modules.add(alias.asname or module)
+                elif alias.asname is None and alias.name.startswith(f"{module}."):
+                    # "import os.path" binds "os" itself.
+                    modules.add(module)
         elif isinstance(node, ast.ImportFrom) and node.module == module and not node.level:
             for alias in node.names:
                 if alias.name == "*":
@@ -375,6 +378,8 @@ def test_every_subprocess_call_in_the_package_hides_the_console_window():
         "import subprocess\nsubprocess.getoutput('ver')",
         "import asyncio\nasyncio.create_subprocess_exec('x')",
         "import os\nos.system('ver')",
+        "import os.path\nos.system('ver')",
+        "import asyncio.subprocess\nasyncio.create_subprocess_exec('x')",
         "from os import popen\npopen('ver')",
         "import os\nos.spawnv(os.P_WAIT, 'x', ['x'])",
         "import os\nos.execv('x', ['x'])",
@@ -402,6 +407,7 @@ def test_the_guard_catches_a_call_that_would_flash_a_console(source):
         # Another module's run, such as the window's entry point.
         "from install_os_in_usb.gui.app import run\nrun([])",
         "backend.run(request, progress)",
+        "import os.path\nos.path.join('a', 'b')",
     ],
 )
 def test_the_guard_accepts_what_does_not_flash_a_console(source):

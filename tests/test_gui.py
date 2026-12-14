@@ -105,11 +105,53 @@ def fill_offline_form(window, **overrides) -> None:
     window.hostname_edit.setText(values["hostname"])
 
 
-def test_build_request_rejects_the_mode_that_has_no_engine(window, fake_iso):
+def test_build_request_rejects_a_mode_that_has_no_engine(window, fake_iso, monkeypatch):
+    engines = dict(gui_app.registry._ENGINES)
+    engines[InstallMode.WINDOWS_OFFLINE] = None
+    monkeypatch.setattr(gui_app.registry, "_ENGINES", engines)
     window.iso_edit.setText(fake_iso)
     select_mode(window, InstallMode.WINDOWS_OFFLINE)
-    with pytest.raises(BackendError, match="non è ancora pronta"):
+    with pytest.raises(BackendError, match="non è ancora disponibile"):
         window.build_request()
+
+
+# ----------------------------------------------------------------------
+# Offline Windows mode (v0.3)
+# ----------------------------------------------------------------------
+def test_offline_windows_mode_is_offered(window):
+    index = window.mode_combo.findData(InstallMode.WINDOWS_OFFLINE.value)
+    assert index >= 0
+    assert "non ancora pronta" not in window.mode_combo.itemText(index)
+
+
+def test_the_edition_field_appears_only_for_offline_windows(window):
+    form = window.user_form
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    assert form.isRowVisible(window.edition_edit) is False
+    select_mode(window, InstallMode.WINDOWS_OFFLINE)
+    assert window.user_box.isVisibleTo(window) is True
+    assert form.isRowVisible(window.edition_edit) is True
+    select_mode(window, InstallMode.VM)
+    assert form.isRowVisible(window.edition_edit) is False
+
+
+def test_offline_windows_builds_a_request_with_account_and_edition(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.WINDOWS_OFFLINE)
+    fill_offline_form(window, username="Mario")
+    window.edition_edit.setText(" Home ")
+    request = window.build_request()
+    assert request.mode is InstallMode.WINDOWS_OFFLINE
+    assert request.user.username == "Mario"
+    assert request.windows_edition == "Home"
+
+
+def test_other_modes_never_carry_an_edition(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    window.edition_edit.setText("Home")
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    fill_offline_form(window)
+    assert window.build_request().windows_edition == ""
 
 
 # ----------------------------------------------------------------------

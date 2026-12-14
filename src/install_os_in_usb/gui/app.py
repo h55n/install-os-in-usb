@@ -134,7 +134,8 @@ class MainWindow(QMainWindow):
             "Offline Debian/Ubuntu (senza macchina virtuale)", InstallMode.LINUX_OFFLINE.value
         )
         self.mode_combo.addItem(
-            "Offline Windows (non ancora pronta)", InstallMode.WINDOWS_OFFLINE.value
+            "Offline Windows (senza macchina virtuale, da Windows)",
+            InstallMode.WINDOWS_OFFLINE.value,
         )
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         row.addWidget(self.mode_combo, 1)
@@ -176,6 +177,16 @@ class MainWindow(QMainWindow):
             ["Europe/Rome", "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC"]
         )
         form.addRow("Fuso orario:", self.timezone_combo)
+        # Offline Windows only: which edition of install.wim/esd to apply.
+        self.edition_edit = QLineEdit()
+        self.edition_edit.setPlaceholderText("Pro, se c'è (altrimenti la prima)")
+        self.edition_edit.setToolTip(
+            "Il nome, o parte del nome, dell'edizione da installare: Pro, Home, "
+            "Education… Il registro elenca le edizioni della ISO se il nome non c'è."
+        )
+        form.addRow("Edizione di Windows:", self.edition_edit)
+        self.user_form = form
+        form.setRowVisible(self.edition_edit, False)
         self.user_box.setVisible(False)
         return self.user_box
 
@@ -283,6 +294,11 @@ class MainWindow(QMainWindow):
             secure_boot=self.secure_boot_check.isChecked(),
             user=self.build_user_settings(mode),
             expected_disk=disk.identity(),
+            windows_edition=(
+                self.edition_edit.text().strip()
+                if mode is InstallMode.WINDOWS_OFFLINE
+                else ""
+            ),
         )
 
     def build_user_settings(self, mode: InstallMode) -> UserSettings:
@@ -323,6 +339,7 @@ class MainWindow(QMainWindow):
         mode = InstallMode(self.mode_combo.currentData())
         offline = mode is not InstallMode.VM
         self.user_box.setVisible(offline)
+        self.user_form.setRowVisible(self.edition_edit, mode is InstallMode.WINDOWS_OFFLINE)
         self.advanced_box.setVisible(not offline)
         if not registry.is_available(mode):
             try:

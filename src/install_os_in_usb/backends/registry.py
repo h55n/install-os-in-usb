@@ -2,8 +2,7 @@
 
 The interface must not know how many backends exist, nor import them one by
 one: it asks here for the engine and the requirements of the mode the user
-picked.  Adding v0.3's Windows backend means adding one entry below, not
-touching ``gui/app.py``.
+picked.  A new backend is one entry below, not a change to ``gui/app.py``.
 
 Modes with no engine yet are listed as well, with ``None``, so that
 :func:`is_available` can answer honestly instead of raising.
@@ -13,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from install_os_in_usb.backends import linux_offline, vm
+from install_os_in_usb.backends import linux_offline, vm, windows_offline
 from install_os_in_usb.backends.base import BackendError, InstallMode, Requirement
 
 # mode -> (backend factory, requirements function).  ``None`` means the engine
@@ -24,17 +23,16 @@ _ENGINES: dict[InstallMode, tuple[Callable[[], object], Callable[[], list[Requir
         linux_offline.LinuxOfflineBackend,
         linux_offline.check_requirements,
     ),
-    InstallMode.WINDOWS_OFFLINE: None,
+    InstallMode.WINDOWS_OFFLINE: (
+        windows_offline.WindowsOfflineBackend,
+        windows_offline.check_requirements,
+    ),
 }
 
 # Shown when a mode has no engine, so the message names the mode the user
-# picked rather than talking about "this mode".
-_NOT_READY = {
-    InstallMode.WINDOWS_OFFLINE: (
-        "La modalità offline per Windows non è ancora pronta: arriva con la v0.3. "
-        "Per installare Windows usa «Macchina virtuale»."
-    ),
-}
+# picked rather than talking about "this mode".  Every mode has one as of
+# v0.3; the mechanism stays for the next.
+_NOT_READY: dict[InstallMode, str] = {}
 
 
 def is_available(mode: InstallMode) -> bool:

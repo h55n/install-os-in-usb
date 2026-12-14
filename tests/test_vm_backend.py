@@ -230,6 +230,8 @@ def patched_vm(monkeypatch, tmp_path):
     monkeypatch.setattr(vm, "accelerator", lambda: "kvm,tcg")
     monkeypatch.setattr(vm.unmount, "release_disk", lambda device: [f"{device} liberato."])
     monkeypatch.setattr(vm.privileges, "elevate_command", lambda cmd, env=None: list(cmd))
+    monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda device: [])
+    monkeypatch.setattr(vm, "looks_like_windows_iso", lambda path: False)
     return vm.VmBackend()
 
 
@@ -699,3 +701,120 @@ def test_run_refuses_a_drive_that_changed_since_it_was_confirmed(
     with pytest.raises(BackendError, match="non è più il disco che hai scelto"):
         patched_vm.run(request, lambda p, m: None)
     assert released == []
+
+
+# ----------------------------------------------------------------------
+# Windows ISOs get an answer-file stick (#11)
+# ----------------------------------------------------------------------
+def iso_with_label(path, label: str) -> str:
+    data = bytearray(18 * 2048)
+    pvd = 16 * 2048
+    data[pvd] = 1
+    data[pvd + 1 : pvd + 6] = b"CD001"
+    data[pvd + 40 : pvd + 72] = label.encode("ascii").ljust(32)
+    path.write_bytes(bytes(data))
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    "label", ["CCCOMA_X64FRE_IT-IT_DV9", "CPBA_X64FRE_EN-US_DV9", "ESD-ISO", "CENA_X64FREV_EN-US"]
+)
+def test_windows_isos_are_recognised_by_their_label(tmp_path, label):
+    assert vm.looks_like_windows_iso(iso_with_label(tmp_path / "w.iso", label))
+
+
+@pytest.mark.parametrize("label", ["Ubuntu 24.04 LTS amd64", "d-live 12.8.0 gn amd64", ""])
+def test_linux_isos_are_not_taken_for_windows(tmp_path, label):
+    assert not vm.looks_like_windows_iso(iso_with_label(tmp_path / "l.iso", label))
+
+
+def test_a_file_that_is_not_an_iso_is_not_windows(fake_iso):
+    assert vm.iso_volume_label(fake_iso) == ""
+    assert not vm.looks_like_windows_iso(fake_iso)
+
+
+def test_build_command_attaches_the_answers_as_a_read_only_usb_stick(fake_iso, tmp_path):
+    image = tmp_path / "answers.img"
+    cmd = " ".join(vm.build_command(make_request(fake_iso), answers_image=str(image)))
+    assert f"file={image},format=raw,if=none,id=answers,readonly=on" in cmd
+    assert "usb-storage,drive=answers,removable=on" in cmd
+
+
+def test_build_command_has_no_answers_by_default(fake_iso):
+    assert "answers" not in " ".join(vm.build_command(make_request(fake_iso)))
+
+
+def test_a_windows_iso_runs_with_the_answer_file(patched_vm, monkeypatch, fake_iso):
+    from install_os_in_usb.core import fatimage
+
+    commands: list[list[str]] = []
+    images: list[bytes] = []
+
+    def fake_popen(command, **kwargs):
+        commands.append(list(command))
+        drive = next((c for c in command if "id=answers" in c), None)
+        if drive:
+            path = drive.split("file=", 1)[1].split(",format=", 1)[0]
+            with open(path, "rb") as handle:
+                images.append(handle.read())
+        return FakeProcess()
+
+    monkeypatch.setattr(vm, "looks_like_windows_iso", lambda path: True)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    messages: list[str] = []
+    patched_vm.run(make_request(fake_iso), lambda p, m: messages.append(m))
+    assert "usb-storage,drive=answers,removable=on" in " ".join(commands[-1])
+    assert len(images) == 1
+    assert len(images[0]) == fatimage.TOTAL_SECTORS * fatimage.SECTOR
+    assert b"PreventDeviceEncryption" in images[0]
+    assert any("BitLocker" in m for m in messages)
+
+
+def test_a_linux_iso_runs_without_the_answer_file(patched_vm, monkeypatch, fake_iso):
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **k: commands.append(list(command)) or FakeProcess()
+    )
+    patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert "answers" not in " ".join(commands[-1])
+
+
+# ----------------------------------------------------------------------
+# The removable media path is checked after the VM closes
+# ----------------------------------------------------------------------
+def test_the_boot_files_are_checked_after_a_successful_run(patched_vm, monkeypatch, fake_iso):
+    checked: list[str] = []
+    monkeypatch.setattr(
+        vm.esp,
+        "ensure_fallback_loader",
+        lambda device: checked.append(device) or ["Aggiunto EFI/BOOT/BOOTX64.EFI"],
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    events: list[tuple[int | None, str]] = []
+    patched_vm.run(make_request(fake_iso), lambda p, m: events.append((p, m)))
+    assert checked == ["/dev/sdz"]
+    assert (None, "Aggiunto EFI/BOOT/BOOTX64.EFI") in events
+    percentages = [p for p, _ in events if p is not None]
+    assert percentages == sorted(percentages)
+
+
+def test_the_boot_files_are_checked_only_after_the_drive_is_given_back(
+    patched_vm, monkeypatch, fake_iso
+):
+    order: list[str] = []
+    monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: order.append("restore") or [])
+    monkeypatch.setattr(
+        vm.esp, "ensure_fallback_loader", lambda device: order.append("check") or []
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert order == ["restore", "check"]
+
+
+def test_the_boot_files_are_not_checked_after_a_failure(patched_vm, monkeypatch, fake_iso):
+    checked: list[str] = []
+    monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda d: checked.append(d) or [])
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess([], returncode=1))
+    with pytest.raises(BackendError):
+        patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert checked == []

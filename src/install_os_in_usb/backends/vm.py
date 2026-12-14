@@ -17,6 +17,15 @@ Design choices, kept here so they survive refactoring:
 * **``-boot once=d``.**  The machine boots from the ISO the first time only, so
   the reboot in the middle of the Windows setup continues from the drive
   instead of restarting the installer.
+* **An answer file for Windows ISOs.**  Setup reads ``autounattend.xml`` from
+  the root of a removable drive, so a 1.44 MB virtual USB stick carries one
+  (see ``backends/unattend.py``).  It answers none of Setup's questions; it
+  keeps BitLocker from sealing the drive to the *emulated* TPM, turns
+  hibernation off and keeps other PCs' internal disks offline (#11).
+* **The removable media path is checked afterwards.**  Boot entries the
+  installer registers live in this run's copy of ``OVMF_VARS``, which is
+  thrown away, so ``EFI/BOOT/BOOTX64.EFI`` on the drive is what other PCs will
+  start; ``core/esp.py`` adds it when the installer did not.
 """
 
 from __future__ import annotations
@@ -24,6 +33,7 @@ from __future__ import annotations
 import contextlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -31,13 +41,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from install_os_in_usb.backends import unattend
 from install_os_in_usb.backends.base import (
     BackendError,
     InstallRequest,
     ProgressCallback,
     Requirement,
 )
-from install_os_in_usb.core import disks, privileges, unmount
+from install_os_in_usb.core import disks, esp, fatimage, privileges, unmount
 
 # Firmware images, in the order they should be tried, as (code, vars) PAIRS.
 # The two files must come from the same set: a 4 MiB code image needs a 4 MiB
@@ -92,6 +103,15 @@ SWTPM_CANDIDATES: tuple[str, ...] = (
 
 # How long to wait for the swtpm control socket before starting QEMU anyway.
 SWTPM_START_TIMEOUT = 5.0
+
+# Volume labels of Microsoft's ISOs (CCCOMA_X64FRE_IT-IT_DV9, CPBA_X64FRE...)
+# and of the ones the Media Creation Tool writes (ESD-ISO).
+_WINDOWS_LABEL_RE = re.compile(r"(X64|X86|A64|ARM64)FREV?_|^ESD-ISO$|^CCCOMA_|^CPBA_|^CCSA_")
+# Files only a Windows installation medium has.
+_WINDOWS_FILES = ("sources/install.wim", "sources/install.esd", "sources/boot.wim", "bootmgr")
+# Where the ISO9660 primary volume descriptor keeps the volume label.
+_PVD_OFFSET = 16 * 2048
+_LABEL_SLICE = slice(40, 72)
 
 # A full operating system installation needs room to breathe.
 MIN_MEMORY_MB = 2048
@@ -201,6 +221,37 @@ def prepare_vars_copy(vars_path: str, directory: str | None = None) -> str:
     return target
 
 
+def iso_volume_label(iso_path: str) -> str:
+    """The ISO9660 volume label, or an empty string when there is none."""
+    try:
+        with open(iso_path, "rb") as handle:
+            handle.seek(_PVD_OFFSET)
+            descriptor = handle.read(2048)
+    except OSError:
+        return ""
+    if descriptor[1:6] != b"CD001":
+        return ""
+    return descriptor[_LABEL_SLICE].decode("ascii", "replace").strip()
+
+
+def looks_like_windows_iso(iso_path: str) -> bool:
+    """True for a Windows installation medium.
+
+    Microsoft's ISOs keep their files in UDF and often show only a README in
+    the ISO9660 tree, so the volume label is checked first and the tree only
+    as a second opinion.
+    """
+    if _WINDOWS_LABEL_RE.search(iso_volume_label(iso_path).upper()):
+        return True
+    from install_os_in_usb.backends.linux_offline import iso_index
+
+    try:
+        entries = iso_index(iso_path)
+    except BackendError:
+        return False
+    return any(name in entries for name in _WINDOWS_FILES)
+
+
 def check_requirements() -> list[Requirement]:
     """Report which external dependencies of this backend are available."""
     qemu = qemu_binary()
@@ -280,6 +331,7 @@ def build_command(
     ovmf_code: str | None = None,
     ovmf_vars: str | None = None,
     swtpm_socket: str | None = None,
+    answers_image: str | None = None,
 ) -> list[str]:
     """Build the QEMU command line for ``request``.
 
@@ -348,6 +400,14 @@ def build_command(
         "-device", "usb-tablet",
         "-usb",
     ]
+    if answers_image:
+        # Setup only reads autounattend.xml from removable media, so the
+        # answer file goes on a read-only virtual USB stick.
+        command += [
+            "-drive",
+            f"file={answers_image},format=raw,if=none,id=answers,readonly=on",
+            "-device", "usb-storage,drive=answers,removable=on",
+        ]
     return command
 
 
@@ -449,12 +509,14 @@ class VmBackend:
         swtpm_socket = self._prepare_tpm(progress)
         if self._cancelled:
             return 0
+        answers_image = self._prepare_answers(request, progress)
 
         command = build_command(
             request,
             ovmf_code,
             ovmf_vars,
             swtpm_socket,
+            answers_image,
         )
         elevated = privileges.elevate_command(command)
         progress(20, "Avvio della macchina virtuale…")
@@ -484,8 +546,28 @@ class VmBackend:
                 f"QEMU è terminato con codice {code}. "
                 "Controlla il registro qui sopra per i dettagli."
             )
+        progress(95, "Controllo dei file di avvio per gli altri PC…")
+        for line in esp.ensure_fallback_loader(request.disk_device):
+            progress(None, line)
         progress(100, "Macchina virtuale chiusa. Il disco è pronto per l'avvio.")
         return code
+
+    def _prepare_answers(self, request: InstallRequest, progress: ProgressCallback) -> str | None:
+        """Write the answer-file stick for a Windows ISO; ``None`` for any other."""
+        if not looks_like_windows_iso(request.iso_path):
+            return None
+        assert self._workdir is not None
+        path = os.path.join(self._workdir, "answers.img")
+        fatimage.write_image(
+            path, {"autounattend.xml": unattend.vm_answer_file().encode("utf-8")}
+        )
+        progress(
+            None,
+            "ISO di Windows: aggiungo un file di risposte che evita la cifratura "
+            "BitLocker legata al TPM emulato, spegne l'ibernazione e lascia offline "
+            "i dischi interni degli altri PC. Le domande dell'installazione restano.",
+        )
+        return path
 
     @staticmethod
     def _select_firmware(

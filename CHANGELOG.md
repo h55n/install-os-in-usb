@@ -17,9 +17,11 @@ Planned work is tracked in the
   absolute so the PyPI page renders them, the Python versions and the changelog,
   documentation and source URLs are declared, and the distributions pass
   `twine check --strict`. A `Publish to PyPI` workflow uploads them through Trusted
-  Publishing when a release is published, with no API token stored anywhere; it
-  refuses to publish when the tag and the version in `pyproject.toml` disagree, and
-  it can be run by hand against TestPyPI first.
+  Publishing, with no API token stored anywhere; it refuses to publish when the tag
+  and the version in `pyproject.toml` disagree, and it can be run by hand against
+  TestPyPI first. Publishing on PyPI is on hold until v0.4 brings the AppImage, the
+  `.deb` and the Windows installer, so the workflow is manual for now and nothing
+  fires when a release is published.
 
 ## [0.2.0] – 2026-12-14
 

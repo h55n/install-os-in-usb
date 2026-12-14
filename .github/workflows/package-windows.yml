@@ -67,7 +67,13 @@ jobs:
             choco install innosetup --version 6.7.1 --yes --no-progress
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
-          Write-Host "Inno Setup $((Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion)"
+          Write-Host "Inno Setup: $iscc"
+          # ISCC.exe's version resource reads 0.0.0.0, so the version that
+          # builds a release's installer is logged from Chocolatey, which
+          # installed it both on the image and in the fallback above.  Only
+          # informative: its exit code must not decide the step.
+          choco list innosetup --exact
+          exit 0
 
       # The same script a developer runs locally, so CI tests the real recipe.
       - name: Build the program folder, the zip and the installer

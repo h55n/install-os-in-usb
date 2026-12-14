@@ -3,9 +3,10 @@
 Checks that a built install-os-in-usb.exe starts and is the expected version.
 
 .DESCRIPTION
-The executable is windowed, so it has no console of its own: the version is
-read from its version resource, and --self-test reports through its exit
-code.  Output is captured anyway and shown when the program writes any.
+The executable is windowed, so it has no console of its own.  Its standard
+output is redirected to a pipe here, which a windowed Python program writes
+to like any other: --version must print the version, which must also be the
+one in the version resource, and --self-test reports through its exit code.
 
 The executable always asks for administrator rights, so this has to run
 elevated, as GitHub's Windows runners do; from a normal prompt Windows refuses
@@ -87,9 +88,9 @@ Show-Output $result
 if ($result.ExitCode -ne 0) {
     throw "--version exited with code $($result.ExitCode)"
 }
-# A windowed program may print nothing at all; when it does print, it must be
-# the version.
-if ($result.Stdout -and $result.Stdout -ne "install-os-in-usb $Version") {
+# Nothing printed is a failure too: the pipe above is a real stdout, so an
+# empty answer means --version is broken in the frozen program.
+if ($result.Stdout -ne "install-os-in-usb $Version") {
     throw "--version printed '$($result.Stdout)', expected 'install-os-in-usb $Version'"
 }
 

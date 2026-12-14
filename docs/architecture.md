@@ -16,11 +16,13 @@
 
 | Module | Responsibility |
 |---|---|
-| `__main__.py` | Entry point. Imports Qt lazily so `--help`-style use stays fast. |
+| `__main__.py` | Entry point. Imports Qt lazily so `--help`-style use stays fast; handles `--version` and `--self-test` (see *Packaging*). |
+| `selftest.py` | `--self-test`: proves a build of the program can start. |
+| `resources/` | The application icon, shipped inside the package. |
 | `gui/app.py` | The single window: form, log, progress bar, confirmations. |
 | `gui/worker.py` | `QThread` that runs a backend and reports back through signals. |
 | `core/disks.py` | Removable drive detection (`lsblk` on Linux, `Get-Disk` on Windows) and the checks that keep the program away from the wrong drive (see *Disk safety*). |
-| `core/privileges.py` | Elevation: `pkexec`/`sudo` on Linux, UAC on Windows. |
+| `core/privileges.py` | Elevation: `pkexec`/`sudo` on Linux, UAC on Windows; how this build was started, to say how to restart it as administrator. |
 | `core/unmount.py` | Releases the target drive before it is written to. |
 | `core/esp.py` | Checks, and repairs, `EFI\BOOT\BOOTX64.EFI` on a drive's EFI partition. |
 | `core/fatimage.py` | Builds the 1.44 MB FAT12 image that carries VM mode's answer file. |
@@ -93,6 +95,30 @@ On Windows the command is wrapped in a PowerShell `Start-Process -Verb RunAs
 the returned command as the installation itself, so it has to block until the
 real process exits.
 
+The offline modes cannot elevate one command at a time: they mount, format and
+write the drive's partitions over many commands, so the whole program has to run
+as root or administrator, and `host_problem()` refuses the mode before the
+confirmation dialog otherwise. The message says how to restart *this* build,
+which `privileges.launch_method()` works out:
+
+| Started from | Detected by | Advice |
+|---|---|---|
+| AppImage | `APPIMAGE` is set (by the AppImage runtime, to the file's real path) and the interpreter runs from inside `APPDIR` | `sudo -E` followed by that path, shell-quoted |
+| Windows executable | `sys.frozen` on Windows | **Esegui come amministratore**, or the Start-menu entry when installed; its manifest already asks for elevation at every start, so this only shows if that was bypassed |
+| Installed command (`.deb`, pip) | `sys.argv[0]` is the `install-os-in-usb` command | Linux: `sudo -E install-os-in-usb`, or `pkexec env` with the display variables above; Windows: the command's full path in an administrator PowerShell |
+| Anything else (source checkout) | — | the generic "as root" / "as administrator" text |
+
+Both AppImage variables reach every child of an AppImage, so a shell opened in
+an AppImage terminal has them too; the interpreter's location is what proves the
+AppImage is this program. Likewise a command that merely exists on the `PATH`
+does not count: from a source checkout it is another, possibly older, copy.
+`sudo` and `pkexec` both reset `PATH`, so the bare command name is only shown
+when it lives in `/usr/bin` or `/bin`; a virtual environment's command is shown
+with its full path. `pkexec` also resets `HOME`, so it is only offered for the
+AppImage and a command in `/usr/bin` or `/bin`, which do not depend on the
+user's home. The same advice, on one line, is the detail of the
+**Privilegi di amministratore** requirement.
+
 ## Giving the drive back
 
 Releasing the drive is undone where the platform needs it. On Windows the disk
@@ -113,6 +139,79 @@ because a failure to tidy up must never mask the result of the installation.
   `Windows\Panther\unattend.xml` for the account and settings, `DISM /Apply-Unattend`
   for the SAN policy, `bcdboot` for the boot files. On Linux hosts the image could be
   applied with wimlib, but writing the BCD store without `bcdboot` is still open.
+
+## Packaging
+
+From v0.4 the program ships as packages, so users need neither Python nor pip:
+
+| Package | File |
+|---|---|
+| Windows installer | `install-os-in-usb-<ver>-setup.exe` |
+| Windows portable | `install-os-in-usb-<ver>-windows-x64.zip` |
+| AppImage | `install-os-in-usb-<ver>-x86_64.AppImage` |
+| Debian package | `install-os-in-usb_<ver>_all.deb` |
+
+`<ver>` is `[project].version` in `pyproject.toml`, the same as `__version__`.
+
+**Resources.** `install_os_in_usb/resources/` is a Python package that holds the
+icon: `icon.svg` is the source, and `icon-256.png` and the multi-size `icon.ico`
+are rendered from it by `packaging/render_icons.py` and committed, so no build
+needs Qt's SVG support. The files are declared as package data in
+`pyproject.toml` and always read through `importlib.resources`
+(`resources.read_bytes()`), never through `__file__`, so they load the same way
+from a checkout, a wheel, a frozen Windows build or an AppImage. A freezing tool
+has to be told to include the package's data files.
+
+**Desktop integration.** `packaging/linux/` holds the desktop entry and the
+AppStream metainfo. Both, and the installed icon, are named after the
+reverse-DNS id `io.github.hackinglabs_stack.InstallOsInUsb` (`resources.APP_ID`;
+AppStream ids allow no dashes). The entry runs `install-os-in-usb`, the console
+script every installed copy provides.
+
+**The `--version` / `--self-test` contract.** Every package is checked through
+these two options, so they are a stable interface:
+
+- `--version` prints exactly `install-os-in-usb <version>` and exits 0, without
+  importing Qt.
+- `--self-test` imports every module in `selftest.MODULES` (listed by name, so a
+  freezing tool that follows imports sees each one and a module missing from a
+  build is reported by name), runs each mode's read-only requirement check,
+  builds the main window on Qt's `offscreen` platform (set when
+  `QT_QPA_PLATFORM` is unset) and checks the window icon loaded. It prints a few
+  lines ending in `OK` and exits 0; on any failure it prints the traceback and
+  `self-test FALLITO` and exits 1. Nothing touches a disk.
+
+**Package workflows.** Each package has its own GitHub Actions workflow, with the
+same shape:
+
+- On a pull request that touches `src/`, `packaging/`, `pyproject.toml` or the
+  workflow itself (and on demand), it builds the package and smoke-tests the
+  finished file rather than the source tree: `--version` must print the version
+  in `pyproject.toml`, and `--self-test` must exit 0 with
+  `QT_QPA_PLATFORM=offscreen`. The file is kept as a workflow artifact.
+- When a release is published, it first checks that the tag matches the package
+  version, as the PyPI workflow does, and only then attaches the file to the
+  release with `gh release upload --clobber`. Only the job that uploads gets
+  `contents: write`; everything else runs with `contents: read`.
+
+**Bundled and not bundled.** The Windows builds and the AppImage carry their own
+Python and PySide6 (only QtCore, QtGui and QtWidgets are used at run time). The
+`.deb` is architecture-independent and relies on the distribution's Python 3 and
+PySide6, which apt installs with it. No package bundles the programs the modes
+drive; they are looked up on the `PATH` at run time, as from a source checkout:
+
+- VM mode: `qemu-system-x86_64`, the OVMF firmware under `/usr/share` on Linux,
+  optionally `swtpm`. On Windows QEMU is also looked for in
+  `C:\Program Files\qemu`.
+- Offline Debian/Ubuntu: `wipefs`, `parted`, `udevadm`, `mkfs.vfat`, `mkfs.ext4`,
+  `unsquashfs`, `blkid`, `mount`, `umount`, `chroot`, and root.
+- Offline Windows: `diskpart`, `dism`, `bcdboot` and `powershell`, which come
+  with Windows, and administrator rights. The Windows executable asks for them at
+  every start (`requireAdministrator` in its manifest).
+
+They stay out on purpose: QEMU and the firmware are large, follow their own
+releases and security fixes, and the firmware paths are specific to each
+distribution; the Linux tools are part of any system that can run the mode.
 
 ## Testing
 

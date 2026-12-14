@@ -497,6 +497,73 @@ def test_require_tools_names_the_missing_programs(monkeypatch):
         linux_offline.require_tools()
 
 
+APPIMAGE = "/home/mario/Scaricati/install-os-in-usb-0.4.0-x86_64.AppImage"
+APPDIR = "/tmp/.mount_instaAbC123"
+
+
+def only_sudo(tool):
+    return "/usr/bin/sudo" if tool == "sudo" else None
+
+
+@pytest.fixture
+def unprivileged_linux(monkeypatch):
+    """A Linux host where the program runs without root, with sudo installed.
+
+    It starts out as ``python -m`` from a source checkout, outside any
+    AppImage, so each test says how the program was started.
+    """
+    monkeypatch.setattr(linux_offline.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(linux_offline.privileges, "is_elevated", lambda: False)
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    monkeypatch.delenv("APPDIR", raising=False)
+    monkeypatch.setattr(linux_offline.privileges.sys, "argv", ["/home/mario/src/run.py"])
+    monkeypatch.setattr(linux_offline.privileges.sys, "executable", "/usr/bin/python3")
+    monkeypatch.setattr(linux_offline.shutil, "which", only_sudo)
+
+
+@pytest.fixture
+def from_appimage(monkeypatch):
+    """What the AppImage runtime and its AppRun set up for the program."""
+    monkeypatch.setenv("APPIMAGE", APPIMAGE)
+    monkeypatch.setenv("APPDIR", APPDIR)
+    monkeypatch.setattr(
+        linux_offline.privileges.sys, "executable", f"{APPDIR}/usr/python/bin/python3.12"
+    )
+
+
+def test_host_problem_tells_an_appimage_user_how_to_restart_it(unprivileged_linux, from_appimage):
+    problem = linux_offline.host_problem()
+    assert "privilegi di root" in problem
+    assert problem.splitlines()[-1] == f"sudo -E {APPIMAGE}"
+
+
+def test_host_problem_names_the_installed_command(unprivileged_linux, monkeypatch):
+    monkeypatch.setattr(
+        linux_offline.privileges.sys, "argv", ["/usr/bin/install-os-in-usb"]
+    )
+    problem = linux_offline.host_problem()
+    assert problem.splitlines()[-1] == "sudo -E install-os-in-usb"
+
+
+def test_host_problem_from_a_source_checkout_keeps_the_generic_advice(unprivileged_linux):
+    problem = linux_offline.host_problem()
+    assert problem.endswith("Avvia il programma come root (per esempio con sudo).")
+
+
+def test_host_problem_is_empty_as_root(unprivileged_linux, monkeypatch):
+    monkeypatch.setattr(linux_offline.privileges, "is_elevated", lambda: True)
+    assert linux_offline.host_problem() == ""
+
+
+def test_privilege_requirement_says_how_to_get_root(unprivileged_linux, from_appimage):
+    requirement = next(
+        r for r in linux_offline.check_requirements() if r.name == "Privilegi di amministratore"
+    )
+    assert not requirement.found
+    assert requirement.detail == f"servono i privilegi di root: sudo -E {APPIMAGE}"
+    assert "\n" not in requirement.detail
+
+
 # ----------------------------------------------------------------------
 # The backend, with every command wrapper faked
 # ----------------------------------------------------------------------
@@ -635,6 +702,17 @@ def run_collecting(orchestration):
         orchestration["request"], lambda percent, text: events.append((percent, text))
     )
     return code, events
+
+
+def test_run_without_root_warns_with_the_restart_advice(
+    orchestration, from_appimage, monkeypatch
+):
+    monkeypatch.setattr(linux_offline.privileges, "is_elevated", lambda: False)
+    monkeypatch.setattr(linux_offline.shutil, "which", only_sudo)
+    _, events = run_collecting(orchestration)
+    warnings = [text for _, text in events if text.startswith("Attenzione")]
+    assert len(warnings) == 1
+    assert warnings[0].splitlines()[-1] == f"sudo -E {APPIMAGE}"
 
 
 def test_run_partitions_formats_and_mounts_the_drive(orchestration):

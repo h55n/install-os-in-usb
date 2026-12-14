@@ -23,6 +23,75 @@ starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical in
 > Boot for Windows 11), **offline Debian/Ubuntu mode** from a Linux host and
 > **offline Windows mode** from a Windows host, both without a virtual machine.
 
+## Download
+
+From v0.4 on, every [release](https://github.com/hackinglabs-stack/install-os-in-usb/releases)
+carries ready-made packages, so neither Python nor pip is needed. `<ver>` stands for the
+release version, for example `0.4.0`:
+
+| Package | For | File |
+|---|---|---|
+| Windows installer | Windows 10/11, 64-bit | `install-os-in-usb-<ver>-setup.exe` |
+| Windows portable | Windows 10/11, 64-bit, nothing to install | `install-os-in-usb-<ver>-windows-x64.zip` |
+| AppImage | Most 64-bit (x86_64) Linux distributions | `install-os-in-usb-<ver>-x86_64.AppImage` |
+| Debian package | Ubuntu 24.04+ and Debian 13 | `install-os-in-usb_<ver>_all.deb` |
+
+The packages contain the program, not the system tools it drives: QEMU, the UEFI
+firmware and the partitioning tools come from your system, as listed under
+[Requirements](https://github.com/hackinglabs-stack/install-os-in-usb#requirements).
+
+**Windows** (`-setup.exe` or `-windows-x64.zip`)
+
+- The installer adds a Start-menu entry; the zip is the same program, to unpack
+  anywhere. Either way it always starts as administrator, so Windows asks for
+  confirmation (UAC) every time: writing a whole drive needs those rights.
+- VM mode needs [QEMU for Windows](https://www.qemu.org/download/#windows), which is
+  not included; the installer links to it. Install it in its default folder
+  (`C:\Program Files\qemu`) or put it on the `PATH`. Offline Windows mode needs
+  nothing else: `diskpart`, DISM and `bcdboot` come with Windows.
+- The executable is not code-signed yet, so the first start may show "Windows
+  protected your PC" (SmartScreen): click **More info**, then **Run anyway**.
+
+**AppImage** (`-x86_64.AppImage`)
+
+```bash
+chmod +x install-os-in-usb-<ver>-x86_64.AppImage
+./install-os-in-usb-<ver>-x86_64.AppImage
+```
+
+- The AppImage mounts itself through FUSE. If it stops with a FUSE error, start it
+  with `--appimage-extract-and-run` or install FUSE as the
+  [AppImage documentation](https://docs.appimage.org/user-guide/troubleshooting/fuse.html)
+  explains.
+- Install the host tools from your distribution: on Debian/Ubuntu
+  `sudo apt install qemu-system-x86 ovmf` (plus `swtpm` for Windows 11) for VM mode,
+  `sudo apt install parted dosfstools e2fsprogs squashfs-tools util-linux udev` for
+  offline Debian/Ubuntu mode.
+- Offline Debian/Ubuntu mode needs root:
+  `sudo -E ./install-os-in-usb-<ver>-x86_64.AppImage`. Started without root, the
+  program shows that command with the file's actual path.
+
+**Debian package** (`_all.deb`, Ubuntu 24.04+ and Debian 13)
+
+```bash
+sudo apt install ./install-os-in-usb_<ver>_all.deb
+```
+
+- The `./` matters: it tells apt to install the file rather than look the name up
+  in the archive. apt pulls in the dependencies along with it.
+- The program appears in the applications menu as **Install OS in USB** and as the
+  `install-os-in-usb` command. Offline Debian/Ubuntu mode needs root:
+  `sudo -E install-os-in-usb`.
+
+**For bug reports**, `install-os-in-usb --version` prints the version and
+`install-os-in-usb --self-test` checks that the build works: it loads every module,
+checks each mode's requirements and builds the window without showing it, ending in
+`OK`. With the AppImage, run the file itself with those options. The
+**Salva registro…** button saves the log with the same information at the top.
+
+The pip route under [Installation (development)](https://github.com/hackinglabs-stack/install-os-in-usb#installation-development) stays,
+for developers and for systems without a package.
+
 ## Goal
 
 1. Open the program.
@@ -56,8 +125,8 @@ drive directly:
 
 ## Requirements
 
-- **Linux host** (Ubuntu 22.04+ / Debian 12+): Python 3.11+, `qemu-system-x86`, `ovmf`, `squashfs-tools`, `parted`, `polkit`, `udisks2`. Optional: `swtpm` for Windows 11.
-- **Windows 11 host**: Python 3.11+, run as administrator. VM mode needs QEMU for Windows; offline Windows mode only uses tools Windows already has (`diskpart`, `DISM`, `bcdboot`).
+- **Linux host** (Ubuntu 22.04+ / Debian 12+): `qemu-system-x86`, `ovmf`, `squashfs-tools`, `parted`, `polkit`, `udisks2`. Optional: `swtpm` for Windows 11. Python 3.11+ only when running from source.
+- **Windows 11 host**: run as administrator. VM mode needs QEMU for Windows; offline Windows mode only uses tools Windows already has (`diskpart`, `DISM`, `bcdboot`). Python 3.11+ only when running from source.
 
 ## Installation (development)
 
@@ -87,7 +156,7 @@ tests/                 # automated tests
 - [x] **v0.1** – GUI, USB drive detection, ISO selection, installation via QEMU (any OS), optional TPM 2.0 and Secure Boot — [polish in progress](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/5)
 - [x] **v0.2** – Offline mode for Debian/Ubuntu with user creation, reachable from the interface
 - [x] **[v0.3](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/2)** – Offline mode for Windows 10/11 from a Windows host (DISM + bcdboot + unattend.xml), portable installs and boot check in VM mode, drive safety checks
-- [ ] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Packages: AppImage/.deb for Linux, installer for Windows
+- [ ] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Packages: AppImage/.deb for Linux, installer for Windows — in progress
 - [ ] **[v0.5](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/4)** – Interface internationalisation (Italian and English) and visual redesign
 - [ ] **v1.0** – First stable release
 
@@ -125,7 +194,9 @@ copied there, and the log says so.
 ## Using offline Debian/Ubuntu mode
 
 Faster than VM mode, because nothing is emulated: the live system inside the ISO
-is written straight onto the drive. **Linux host only**, and it needs root.
+is written straight onto the drive. **Linux host only**, and it needs root: started
+without it, the program tells you the exact command for the build you use
+(`sudo -E` followed by the AppImage's path, or `sudo -E install-os-in-usb`).
 
 1. Install the tools: `sudo apt install parted dosfstools e2fsprogs squashfs-tools util-linux udev`
 2. Start the program and pick **Offline Debian/Ubuntu (senza macchina virtuale)**
@@ -153,8 +224,8 @@ built generic, with the USB drivers other PCs need.
 
 Faster than VM mode and with no questions during the installation: Windows is
 applied straight onto the drive. **Windows host only** (Windows 10 or 11), and the
-program has to be started as administrator. From Linux, install Windows with VM
-mode.
+program has to be started as administrator, which the Windows package always is.
+From Linux, install Windows with VM mode.
 
 1. Start the program as administrator and pick **Offline Windows** in the mode box.
 2. Fill in the account form: name, user name (up to 20 characters), password,

@@ -10,6 +10,43 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+v0.4 is about packages: nobody should need Python or pip to use the program.
+
+### Added
+
+- **Windows installer and portable zip** ([#17](https://github.com/hackinglabs-stack/install-os-in-usb/issues/17)): `install-os-in-usb-<ver>-setup.exe`
+  adds a Start-menu entry, and `install-os-in-usb-<ver>-windows-x64.zip` is the same
+  program to unpack anywhere. Both always start as administrator. QEMU for Windows is
+  not bundled; the installer links to it. The executable is not code-signed yet, so
+  SmartScreen warns on the first start (**More info**, then **Run anyway**).
+- **AppImage** ([#16](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16)): `install-os-in-usb-<ver>-x86_64.AppImage`, for most 64-bit
+  Linux distributions. QEMU, the UEFI firmware and the partitioning tools still come
+  from the distribution.
+- **Debian package** ([#16](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16)): `install-os-in-usb_<ver>_all.deb` for Ubuntu 24.04+ and
+  Debian 13; `sudo apt install ./install-os-in-usb_<ver>_all.deb` pulls in the
+  dependencies.
+- Every package is built and smoke-tested (`--version`, `--self-test`) on each pull
+  request that touches the code or the packaging, and attached to the GitHub release
+  when one is published, after checking that the tag matches the package version.
+- **Packaging foundation**: an application icon (an SVG source, with the PNG and the
+  multi-size ICO rendered from it) shipped inside the package and read through
+  `importlib.resources`; a desktop entry and AppStream metadata under the id
+  `io.github.hackinglabs_stack.InstallOsInUsb`; `install-os-in-usb --version`, which
+  prints the version without loading Qt; and `install-os-in-usb --self-test`, which
+  loads every module, runs each mode's requirement check and builds the window
+  offscreen, so a package can prove it starts. Both are useful in a bug report too.
+
+### Changed
+
+- **"Run it as root/administrator" names the build you use.** When an offline mode
+  needs rights the program was started without, the message says exactly how to
+  restart it: `sudo -E` followed by the AppImage's own path;
+  `sudo -E install-os-in-usb`, or `pkexec` with the display variables, for the `.deb`;
+  the command's full path for a pip install; **Esegui come amministratore** or the
+  Start-menu entry for the Windows executable; and the general advice, as before, when
+  running from source. The **Privilegi di amministratore** line of
+  **Controlla requisiti** shows the same command.
+
 ## [0.3.0] – 2026-12-14
 
 **Beta.** The program erases the drive you point it at and has not yet been run on

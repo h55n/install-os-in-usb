@@ -576,9 +576,11 @@ def host_problem() -> str:
             "Da Windows usa «Macchina virtuale»."
         )
     if not privileges.is_elevated():
+        # The advice names the build in use: the AppImage's own path, the
+        # installed command, or plain "as root" from a source checkout.
         return (
-            "La modalità offline Debian/Ubuntu scrive il disco direttamente: "
-            "avvia il programma come root (per esempio con sudo)."
+            "La modalità offline Debian/Ubuntu scrive il disco direttamente, quindi "
+            "servono i privilegi di root. " + privileges.run_as_admin_hint()
         )
     return ""
 
@@ -597,11 +599,12 @@ def check_requirements() -> list[Requirement]:
         requirements.append(
             Requirement(name=tool, found=path is not None, detail=path or f"{tool} non trovato")
         )
+    elevated = privileges.is_elevated()
     requirements.append(
         Requirement(
             name="Privilegi di amministratore",
-            found=privileges.is_elevated(),
-            detail="root" if privileges.is_elevated() else "servono i privilegi di root",
+            found=elevated,
+            detail="root" if elevated else privileges.run_as_admin_detail(),
         )
     )
     return requirements
@@ -743,7 +746,8 @@ class LinuxOfflineBackend:
         if not privileges.is_elevated():
             progress(
                 None,
-                "Attenzione: servono i privilegi di amministratore per scrivere il disco.",
+                "Attenzione: servono i privilegi di root per scrivere il disco. "
+                + privileges.run_as_admin_hint(),
             )
 
         # Allocate the workdir and check free space before touching the drive.

@@ -8,14 +8,27 @@ On Linux ``pkexec`` is preferred because it shows a graphical prompt, but it
 clears the environment, which would leave a graphical child process such as
 QEMU without a display.  The variables listed in :data:`GUI_ENV_VARS` are
 therefore re-injected through ``env`` on the far side of the elevation.
+
+The offline modes are the exception: they mount and write the drive's
+partitions with many commands, so the whole program has to run elevated.  How
+to start it that way depends on the build the user has (the AppImage, the
+Windows executable, an installed command), so :func:`launch_method` works out
+how the program was started and :func:`run_as_admin_hint` turns that into
+instructions the user can follow.
 """
 
 from __future__ import annotations
 
 import ctypes
+import ntpath
 import os
 import platform
+import posixpath
+import shlex
 import shutil
+import sys
+from dataclasses import dataclass
+from enum import Enum
 
 # Environment variables a graphical child process needs after elevation.
 GUI_ENV_VARS = (
@@ -26,6 +39,15 @@ GUI_ENV_VARS = (
     "QT_QPA_PLATFORM",
     "SDL_VIDEODRIVER",
 )
+
+# The command every installed copy provides: the .deb and pip both create it.
+COMMAND = "install-os-in-usb"
+
+# Directories that stay on the PATH under both sudo (secure_path) and pkexec.
+# A command there can be named bare; anywhere else (a virtual environment,
+# ~/.local/bin, /usr/local/bin under pkexec) the elevated shell would not find
+# it, so the full path is shown instead.
+_ROOT_PATH_DIRS = ("/usr/bin", "/bin")
 
 
 def is_elevated() -> bool:
@@ -103,6 +125,210 @@ def _windows_runas(command: list[str]) -> list[str]:
     if arguments:
         script += f" -ArgumentList @({arguments})"
     return ["powershell", "-NoProfile", "-Command", script]
+
+
+class LaunchKind(Enum):
+    """The builds of the program, as far as starting it elevated is concerned."""
+
+    APPIMAGE = "appimage"
+    WINDOWS_BUILD = "windows-build"
+    COMMAND = "command"
+    OTHER = "other"
+
+
+@dataclass(frozen=True)
+class Launch:
+    """How this copy of the program was started."""
+
+    kind: LaunchKind
+    # The AppImage file or the installed command; empty for the other kinds.
+    path: str = ""
+
+
+def launch_method() -> Launch:
+    """Work out how the program was started, so it can say how to restart it.
+
+    * **AppImage**: its runtime sets ``APPIMAGE`` to the real path of the file.
+    * **Windows executable**: a frozen build (``sys.frozen``) on Windows.  Its
+      manifest asks for administrator rights at every start, so a message
+      built from this should only ever be seen if that was somehow bypassed.
+    * **Installed command** (the ``.deb``, or pip): ``sys.argv[0]`` is the
+      ``install-os-in-usb`` command.  A command that merely exists on the PATH
+      does not count: from a source checkout it would be another copy of the
+      program, possibly an older one, and that is not the one to erase a drive
+      with.
+    * **Anything else**, such as ``python -m`` from a source checkout.
+    """
+    if platform.system() == "Windows":
+        if getattr(sys, "frozen", False):
+            return Launch(LaunchKind.WINDOWS_BUILD)
+        command = _windows_command_path()
+        if command:
+            return Launch(LaunchKind.COMMAND, command)
+        return Launch(LaunchKind.OTHER)
+    appimage = _appimage_path()
+    if appimage:
+        return Launch(LaunchKind.APPIMAGE, appimage)
+    command = _posix_command_path()
+    if command:
+        return Launch(LaunchKind.COMMAND, command)
+    return Launch(LaunchKind.OTHER)
+
+
+def _appimage_path() -> str:
+    """The AppImage file this process runs from, or ``""``.
+
+    ``APPIMAGE`` and ``APPDIR`` reach every child of an AppImage, so a shell
+    opened in an AppImage terminal or editor has them too.  Only an
+    interpreter inside the mounted image (``APPDIR``) proves that the AppImage
+    is this program and not the one the shell came from.
+    """
+    appimage = os.environ.get("APPIMAGE", "")
+    appdir = os.environ.get("APPDIR", "")
+    if not appimage or not appdir:
+        return ""
+    root = os.path.realpath(appdir)
+    try:
+        inside = os.path.commonpath([os.path.realpath(sys.executable), root]) == root
+    except ValueError:  # no common root at all, such as another drive
+        return ""
+    return appimage if inside else ""
+
+
+def _posix_command_path() -> str:
+    """Full path of the ``install-os-in-usb`` command that started us, or ``""``.
+
+    POSIX path rules are used explicitly, so the tests behave the same when
+    they run on Windows.
+    """
+    argv0 = sys.argv[0] if sys.argv else ""
+    if posixpath.basename(argv0) != COMMAND:
+        return ""
+    if "/" not in argv0:
+        return shutil.which(argv0) or ""
+    if not posixpath.isabs(argv0):
+        argv0 = posixpath.join(os.getcwd(), argv0)
+    return posixpath.normpath(argv0)
+
+
+def _windows_command_path() -> str:
+    """Full path of the ``install-os-in-usb.exe`` that started us, or ``""``.
+
+    pip's launcher drops ``.exe`` from ``sys.argv[0]``; ``shutil.which`` puts
+    it back.  The full path matters: an administrator terminal does not have
+    the virtual environment the user activated, so the bare name may not run.
+    """
+    argv0 = sys.argv[0] if sys.argv else ""
+    name = ntpath.basename(argv0).lower()
+    if name.removesuffix(".exe") != COMMAND:
+        return ""
+    found = shutil.which(argv0)
+    if found:
+        return found
+    return argv0 if ntpath.isabs(argv0) else ""
+
+
+def _shell_word(path: str) -> str:
+    """The AppImage or command as it has to be typed after sudo or pkexec."""
+    if posixpath.dirname(path) in _ROOT_PATH_DIRS:
+        return posixpath.basename(path)
+    return shlex.quote(path)
+
+
+def restart_commands(
+    launch: Launch | None = None, env: dict[str, str] | None = None
+) -> list[str]:
+    """Terminal commands that start this build again as root (Linux only).
+
+    ``sudo -E`` comes first: it keeps the environment, display included.
+    ``pkexec`` clears it, so the :data:`GUI_ENV_VARS` travel through ``env``
+    exactly as they do in :func:`elevate_command`; without them the window
+    could not open.  pkexec also sets ``HOME`` to root's, which a command in
+    the user's own directories (pip ``--user``) may need to find its modules,
+    so it is only offered for the AppImage and a command installed in
+    ``/usr/bin``.  Empty on Windows, when there is no command to name (a
+    source checkout) and when no helper fits.
+    """
+    launch = launch_method() if launch is None else launch
+    if platform.system() == "Windows" or launch.kind not in (
+        LaunchKind.APPIMAGE,
+        LaunchKind.COMMAND,
+    ):
+        return []
+    target = _shell_word(launch.path)
+    commands = []
+    if shutil.which("sudo"):
+        commands.append(f"sudo -E {target}")
+    self_contained = (
+        launch.kind is LaunchKind.APPIMAGE or posixpath.dirname(launch.path) in _ROOT_PATH_DIRS
+    )
+    if self_contained and shutil.which("pkexec"):
+        assignments = [shlex.quote(item) for item in _gui_env_assignments(env)]
+        prefix = ["pkexec", "env", *assignments] if assignments else ["pkexec"]
+        commands.append(" ".join([*prefix, target]))
+    return commands
+
+
+def _powershell_command(path: str) -> str:
+    """How PowerShell runs a program from a path that may contain spaces."""
+    return f"& {_powershell_quote(path)}"
+
+
+def run_as_admin_hint(launch: Launch | None = None) -> str:
+    """Tell the user how to start *this* build with administrator rights.
+
+    One or more complete Italian sentences, meant to follow a sentence that
+    says why the rights are needed.  Terminal commands stand on lines of their
+    own, so no punctuation around them reads as part of the command.
+    """
+    launch = launch_method() if launch is None else launch
+    if platform.system() == "Windows":
+        if launch.kind is LaunchKind.WINDOWS_BUILD:
+            # The portable zip has no Start-menu entry, so that comes second.
+            return (
+                "Chiudi il programma e riavvialo con il tasto destro sul programma e "
+                "«Esegui come amministratore», oppure dalla sua voce nel menu Start se "
+                "l'hai installato."
+            )
+        if launch.kind is LaunchKind.COMMAND:
+            return (
+                "Chiudi il programma, apri PowerShell come amministratore (tasto destro "
+                "sul pulsante Start) e riavvialo da lì con:\n\n"
+                + _powershell_command(launch.path)
+            )
+        return (
+            "Avvia il programma come amministratore (tasto destro, «Esegui come "
+            "amministratore»)."
+        )
+    commands = restart_commands(launch)
+    if not commands:
+        return "Avvia il programma come root (per esempio con sudo)."
+    subject = "riavvia l'AppImage" if launch.kind is LaunchKind.APPIMAGE else "riavvialo"
+    text = f"Chiudi il programma e {subject} come root da un terminale:\n\n{commands[0]}"
+    for alternative in commands[1:]:
+        text += f"\n\noppure:\n\n{alternative}"
+    return text
+
+
+def run_as_admin_detail(launch: Launch | None = None) -> str:
+    """The same advice in a single line, for the list of requirements."""
+    launch = launch_method() if launch is None else launch
+    if platform.system() == "Windows":
+        if launch.kind is LaunchKind.WINDOWS_BUILD:
+            return (
+                "riavvia il programma con «Esegui come amministratore» "
+                "(o dal menu Start, se l'hai installato)"
+            )
+        if launch.kind is LaunchKind.COMMAND:
+            return (
+                "riavvialo da PowerShell aperto come amministratore: "
+                + _powershell_command(launch.path)
+            )
+        return "avvia il programma come amministratore"
+    commands = restart_commands(launch)
+    if commands:
+        return f"servono i privilegi di root: {commands[0]}"
+    return "servono i privilegi di root"
 
 
 def privilege_hint() -> str:

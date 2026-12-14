@@ -312,7 +312,7 @@ def check_requirements() -> list[Requirement]:
         Requirement(
             name="Privilegi di amministratore",
             found=elevated,
-            detail="sì" if elevated else "avvia il programma come amministratore",
+            detail="sì" if elevated else privileges.run_as_admin_detail(),
         )
     )
     return requirements
@@ -330,10 +330,11 @@ def host_problem() -> str:
             "Da Linux usa «Macchina virtuale»."
         )
     if not privileges.is_elevated():
+        # The installed executable always asks for elevation, so this mostly
+        # reaches people running from source; the advice names their build.
         return (
-            "La modalità offline per Windows scrive il disco con diskpart e DISM: "
-            "avvia il programma come amministratore (tasto destro, «Esegui come "
-            "amministratore»)."
+            "La modalità offline per Windows scrive il disco con diskpart e DISM, quindi "
+            "servono i privilegi di amministratore. " + privileges.run_as_admin_hint()
         )
     return ""
 

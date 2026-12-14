@@ -23,7 +23,7 @@
 | `core/unmount.py` | Libera il disco di destinazione prima della scrittura. |
 | `backends/base.py` | Tipi comuni a tutti i backend: richiesta, impostazioni, errori. |
 | `backends/vm.py` | Il motore QEMU (v0.1). |
-| `backends/linux_offline.py` | Previsto per la v0.2. |
+| `backends/linux_offline.py` | Motore offline Debian/Ubuntu (v0.2): GPT, unsquashfs, chroot, GRUB UEFI rimovibile. |
 | `backends/windows_offline.py` | Previsto per la v0.3. |
 
 I backend non toccano mai Qt e l'interfaccia non lancia mai un sottoprocesso:

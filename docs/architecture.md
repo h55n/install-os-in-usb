@@ -23,7 +23,7 @@
 | `core/unmount.py` | Releases the target drive before it is written to. |
 | `backends/base.py` | Types shared by every backend: request, settings, errors. |
 | `backends/vm.py` | The QEMU engine (v0.1). |
-| `backends/linux_offline.py` | Planned for v0.2. |
+| `backends/linux_offline.py` | Offline Debian/Ubuntu engine (v0.2): GPT, unsquashfs, chroot, removable UEFI GRUB. |
 | `backends/windows_offline.py` | Planned for v0.3. |
 
 Backends never touch Qt and the GUI never runs a subprocess: everything crosses

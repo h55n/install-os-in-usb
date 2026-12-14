@@ -169,6 +169,16 @@ def find_swtpm(candidates: tuple[str, ...] = SWTPM_CANDIDATES) -> str | None:
     return swtpm_binary() or _first_existing(candidates)
 
 
+def tpm_supported() -> bool:
+    """True when this host's QEMU can talk to an emulated TPM.
+
+    QEMU's ``-tpmdev emulator`` backend, and the Unix control socket swtpm is
+    started with, only exist on POSIX hosts.  QEMU for Windows rejects the
+    arguments, so even an installed ``swtpm.exe`` must not be used there.
+    """
+    return platform.system() != "Windows"
+
+
 def accelerator() -> str:
     """Return the QEMU accelerator list for this host, fastest first."""
     if platform.system() == "Windows":
@@ -197,7 +207,12 @@ def check_requirements() -> list[Requirement]:
     code, vars_file = find_ovmf(qemu=qemu)
     secure_code, _secure_vars = find_ovmf(firmware_pairs(secure_boot=True), qemu=qemu)
     accel = accelerator()
-    swtpm = find_swtpm()
+    if tpm_supported():
+        swtpm = find_swtpm()
+        tpm_detail = swtpm or "swtpm non trovato: Windows 11 richiederà il trucco del registro"
+    else:
+        swtpm = None
+        tpm_detail = "non disponibile su Windows: usa il trucco del registro"
     return [
         Requirement(
             name="QEMU",
@@ -224,8 +239,7 @@ def check_requirements() -> list[Requirement]:
         Requirement(
             name="TPM 2.0 (swtpm)",
             found=swtpm is not None,
-            detail=swtpm
-            or "swtpm non trovato: Windows 11 richiederà il trucco del registro",
+            detail=tpm_detail,
             optional=True,
         ),
         Requirement(
@@ -346,6 +360,9 @@ class VmBackend:
         self._swtpm_socket: str | None = None
         self._cancelled = False
         self._workdir: str | None = None
+        # The device release_disk() actually released, so it is given back
+        # exactly once, whichever way the run ends.
+        self._released_device: str | None = None
 
     # ------------------------------------------------------------------
     @property
@@ -380,7 +397,23 @@ class VmBackend:
         try:
             return self._run(request, progress)
         finally:
+            # Also covers the early returns on cancel and any error raised
+            # between taking the drive and starting QEMU.
+            self._restore_disk(progress)
             self._cleanup()
+
+    def _restore_disk(self, progress: ProgressCallback) -> None:
+        """Give back a drive taken by release_disk(); a no-op the second time.
+
+        A Windows disk left offline disappears from Explorer, which looks
+        exactly like a drive the program destroyed.
+        """
+        device = self._released_device
+        if device is None:
+            return
+        self._released_device = None
+        for line in unmount.restore_disk(device):
+            progress(None, line)
 
     def _run(self, request: InstallRequest, progress: ProgressCallback) -> int:
         progress(0, "Controllo dei requisiti…")
@@ -398,7 +431,9 @@ class VmBackend:
                            "l'installazione sarà molto lenta.")
 
         progress(10, f"Preparazione del disco {request.disk_device}…")
-        for line in unmount.release_disk(request.disk_device):
+        released = unmount.release_disk(request.disk_device)
+        self._released_device = request.disk_device
+        for line in released:
             progress(None, line)
         if self._cancelled:
             return 0
@@ -436,10 +471,9 @@ class VmBackend:
                     progress(None, f"QEMU: {line}")
             code = self._process.wait()
         finally:
-            # A Windows disk was taken offline to hand it to QEMU; leaving it
-            # that way would make the drive invisible in Explorer afterwards.
-            for line in unmount.restore_disk(request.disk_device):
-                progress(None, line)
+            # Given back as soon as QEMU lets go of it, before anything else
+            # looks at the drive; run() would otherwise do it at the very end.
+            self._restore_disk(progress)
 
         if self._cancelled:
             progress(100, "Installazione annullata.")
@@ -496,10 +530,13 @@ class VmBackend:
     def _prepare_tpm(self, progress: ProgressCallback) -> str | None:
         """Start swtpm if available and return its per-run socket path.
 
-        ``None`` means no TPM should be added to the QEMU command: either
-        swtpm is not installed or it failed to start.  The socket lives in
-        this run's own workdir, never in the shared temporary directory.
+        ``None`` means no TPM should be added to the QEMU command: the host
+        cannot use one, swtpm is not installed, or it failed to start.  The
+        socket lives in this run's own workdir, never in the shared temporary
+        directory.
         """
+        if not tpm_supported():
+            return None
         binary = find_swtpm()
         if binary is None:
             return None
@@ -514,7 +551,13 @@ class VmBackend:
         workdir: str,
         progress: ProgressCallback,
     ) -> str | None:
-        """Start a software TPM and return its control socket path."""
+        """Start a software TPM and return its control socket path.
+
+        The TPM is optional, so an emulator that exits early or never creates
+        its socket is stopped and reported, and the run continues without it:
+        QEMU pointed at a socket nobody listens on would exit before ever
+        opening the drive.
+        """
         state_dir = os.path.join(workdir, "swtpm-state")
         os.makedirs(state_dir, exist_ok=True)
         socket_path = os.path.join(workdir, "swtpm.sock")
@@ -537,6 +580,14 @@ class VmBackend:
             return None
         self._swtpm_socket = socket_path
         self._wait_for_swtpm_socket(socket_path)
+        if self._cancelled:
+            return None
+        if not os.path.exists(socket_path):
+            self._stop_process(self._swtpm_process)
+            self._swtpm_process = None
+            self._remove_swtpm_socket()
+            progress(None, "TPM 2.0 non disponibile: l'emulatore non è partito.")
+            return None
         return socket_path
 
     def _wait_for_swtpm_socket(self, socket_path: str) -> None:

@@ -340,6 +340,7 @@ def test_find_swtpm_is_none_when_the_binary_is_missing(tmp_path, monkeypatch):
 
 
 def test_check_requirements_reports_swtpm_as_optional(monkeypatch):
+    monkeypatch.setattr(vm, "tpm_supported", lambda: True)
     monkeypatch.setattr(vm, "find_swtpm", lambda: None)
     requirement = next(
         r for r in vm.check_requirements() if "swtpm" in r.name.lower()
@@ -350,6 +351,7 @@ def test_check_requirements_reports_swtpm_as_optional(monkeypatch):
 
 
 def test_check_requirements_marks_a_found_swtpm(monkeypatch):
+    monkeypatch.setattr(vm, "tpm_supported", lambda: True)
     monkeypatch.setattr(vm, "find_swtpm", lambda: "/usr/bin/swtpm")
     requirement = next(
         r for r in vm.check_requirements() if "swtpm" in r.name.lower()
@@ -405,6 +407,7 @@ def test_run_starts_and_stops_swtpm(patched_vm, monkeypatch, fake_iso, tmp_path)
             open(socket_path, "wb").close()
         return process
 
+    monkeypatch.setattr(vm, "tpm_supported", lambda: True)
     monkeypatch.setattr(vm, "find_swtpm", lambda: "/usr/bin/swtpm")
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
 
@@ -446,6 +449,109 @@ def test_cancel_stops_the_swtpm_process(patched_vm):
     patched_vm.cancel()
     assert process.terminated
     assert patched_vm.cancelled
+
+
+class ExitedProcess(FakeProcess):
+    """A swtpm that died at once, before creating its control socket."""
+
+    def poll(self):
+        return 1
+
+
+def test_run_falls_back_to_no_tpm_when_swtpm_never_creates_its_socket(
+    patched_vm, monkeypatch, fake_iso
+):
+    # Issue #8: QEMU pointed at a socket nobody listens on exits before it
+    # opens the drive, and the TPM is supposed to be optional.
+    commands: list[list[str]] = []
+    swtpm_processes: list[FakeProcess] = []
+
+    def fake_popen(command, **kwargs):
+        commands.append(list(command))
+        if command[1:2] == ["socket"]:
+            process = ExitedProcess()
+            swtpm_processes.append(process)
+            return process
+        return FakeProcess()
+
+    monkeypatch.setattr(vm, "tpm_supported", lambda: True)
+    monkeypatch.setattr(vm, "find_swtpm", lambda: "/usr/bin/swtpm")
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    messages: list[str] = []
+
+    assert patched_vm.run(make_request(fake_iso), lambda p, m: messages.append(m)) == 0
+
+    qemu_command = commands[-1]
+    assert "-tpmdev" not in qemu_command
+    assert "-chardev" not in qemu_command
+    assert any("TPM 2.0 non disponibile" in m for m in messages)
+
+
+def test_prepare_tpm_is_skipped_on_hosts_without_tpm_support(patched_vm, monkeypatch, tmp_path):
+    # Issue #10: QEMU for Windows has no -tpmdev emulator backend.
+    monkeypatch.setattr(vm, "tpm_supported", lambda: False)
+    monkeypatch.setattr(vm, "find_swtpm", lambda: "C:/swtpm/swtpm.exe")
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **k: started.append(command) or FakeProcess()
+    )
+    patched_vm._workdir = str(tmp_path)
+    assert patched_vm._prepare_tpm(lambda p, m: None) is None
+    assert started == []
+
+
+@pytest.mark.parametrize(
+    ("system", "supported"), [("Windows", False), ("Linux", True), ("Darwin", True)]
+)
+def test_tpm_supported_follows_the_host(monkeypatch, system, supported):
+    monkeypatch.setattr(vm.platform, "system", lambda: system)
+    assert vm.tpm_supported() is supported
+
+
+def test_check_requirements_explains_why_there_is_no_tpm_on_windows(monkeypatch):
+    monkeypatch.setattr(vm, "tpm_supported", lambda: False)
+    monkeypatch.setattr(vm, "find_swtpm", lambda: "C:/swtpm/swtpm.exe")
+    requirement = next(r for r in vm.check_requirements() if "swtpm" in r.name.lower())
+    assert not requirement.found
+    assert requirement.optional
+    assert "Windows" in requirement.detail
+
+
+def test_cancel_right_after_release_gives_the_disk_back_once(patched_vm, monkeypatch, fake_iso):
+    # Issue #9: the early return on cancel used to skip restore_disk(), which
+    # left a Windows drive offline and invisible in Explorer.
+    restored: list[str] = []
+    monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: restored.append(device) or [])
+
+    def release_then_cancel(device):
+        patched_vm.cancel()
+        return []
+
+    monkeypatch.setattr(vm.unmount, "release_disk", release_then_cancel)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    assert patched_vm.run(make_request(fake_iso), lambda p, m: None) == 0
+    assert restored == ["/dev/sdz"]
+
+
+def test_a_normal_run_gives_the_disk_back_exactly_once(patched_vm, monkeypatch, fake_iso):
+    restored: list[str] = []
+    monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: restored.append(device) or [])
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert restored == ["/dev/sdz"]
+
+
+def test_a_failed_release_is_not_undone(patched_vm, monkeypatch, fake_iso):
+    restored: list[str] = []
+    monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: restored.append(device) or [])
+
+    def refuse(device):
+        raise BackendError("Impossibile smontare")
+
+    monkeypatch.setattr(vm.unmount, "release_disk", refuse)
+    with pytest.raises(BackendError):
+        patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert restored == []
 
 
 def test_run_puts_a_windows_disk_back_online(patched_vm, monkeypatch, fake_iso):

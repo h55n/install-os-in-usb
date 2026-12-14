@@ -678,3 +678,24 @@ def test_select_firmware_uses_the_secure_boot_list_when_asked(fake_iso):
     assert code == "/code.fd" and variables == "/vars.fd"
     assert seen == [vm.SECURE_BOOT_FIRMWARE_PAIRS]
     assert any("Secure Boot" in message for message in messages)
+
+
+# ----------------------------------------------------------------------
+# The drive is re-checked right before it is taken
+# ----------------------------------------------------------------------
+def test_run_refuses_a_drive_that_changed_since_it_was_confirmed(
+    patched_vm, monkeypatch, fake_iso
+):
+    from install_os_in_usb.backends.base import DiskIdentity
+    from install_os_in_usb.core.disks import Disk
+
+    released: list[str] = []
+    monkeypatch.setattr(vm.unmount, "release_disk", lambda d: released.append(d) or [])
+    swapped = Disk(device="/dev/sdz", model="Altro", size_gb=500.0, removable=True)
+    monkeypatch.setattr(vm.disks, "list_removable_disks", lambda: [swapped])
+    request = make_request(
+        fake_iso, expected_disk=DiskIdentity(model="Chiavetta", size_bytes=8 * 10**9)
+    )
+    with pytest.raises(BackendError, match="non è più il disco che hai scelto"):
+        patched_vm.run(request, lambda p, m: None)
+    assert released == []

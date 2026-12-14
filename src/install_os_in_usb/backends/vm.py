@@ -37,7 +37,7 @@ from install_os_in_usb.backends.base import (
     ProgressCallback,
     Requirement,
 )
-from install_os_in_usb.core import privileges, unmount
+from install_os_in_usb.core import disks, privileges, unmount
 
 # Firmware images, in the order they should be tried, as (code, vars) PAIRS.
 # The two files must come from the same set: a 4 MiB code image needs a 4 MiB
@@ -431,6 +431,7 @@ class VmBackend:
                            "l'installazione sarà molto lenta.")
 
         progress(10, f"Preparazione del disco {request.disk_device}…")
+        disks.ensure_unchanged(request.disk_device, request.expected_disk)
         released = unmount.release_disk(request.disk_device)
         self._released_device = request.disk_device
         for line in released:

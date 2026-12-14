@@ -5,6 +5,8 @@ User-visible strings stay in Italian until v0.5 introduces translations.
 
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
@@ -260,6 +262,12 @@ class MainWindow(QMainWindow):
             # The registry owns the message, so it names the mode and the
             # version that will bring it.
             registry.backend_for(mode)
+        if not os.path.isfile(iso):
+            raise BackendError(f"File ISO non trovato: {iso}")
+        # Both checks run before the confirmation dialog, while nothing has
+        # been touched: afterwards the drive would already be gone.
+        disks.check_capacity(os.path.getsize(iso), disk, mode)
+        disks.check_not_source(iso, disk)
         return InstallRequest(
             iso_path=iso,
             disk_device=disk.device,
@@ -268,6 +276,7 @@ class MainWindow(QMainWindow):
             cpus=self.cpu_spin.value(),
             secure_boot=self.secure_boot_check.isChecked(),
             user=self.build_user_settings(mode),
+            expected_disk=disk.identity(),
         )
 
     def build_user_settings(self, mode: InstallMode) -> UserSettings:

@@ -18,6 +18,7 @@ FAKE_DISK = Disk(device="/dev/sdz", model="Test Drive", size_gb=64.0, removable=
 @pytest.fixture
 def window(qapp, monkeypatch):
     monkeypatch.setattr(gui_app.disks, "list_removable_disks", lambda: [FAKE_DISK])
+    monkeypatch.setattr(gui_app.disks, "disks_holding", lambda path: set())
     monkeypatch.setattr(gui_app.privileges, "privilege_hint", lambda: "")
     win = gui_app.MainWindow()
     yield win
@@ -288,3 +289,58 @@ def test_the_window_closes_when_idle(window):
     event = QCloseEvent()
     window.closeEvent(event)
     assert event.isAccepted()
+
+
+# ----------------------------------------------------------------------
+# Disk safety, checked before the confirmation dialog (#3)
+# ----------------------------------------------------------------------
+def use_disk(window, disk: Disk) -> None:
+    window.disk_combo.clear()
+    window.disk_combo.addItem(disk.device, disk)
+
+
+def test_build_request_refuses_a_drive_too_small_for_the_iso(window, tmp_path):
+    iso = tmp_path / "big.iso"
+    with open(iso, "wb") as handle:
+        handle.truncate(6 * 10**9)  # sparse: no real 6 GB on disk
+    window.iso_edit.setText(str(iso))
+    use_disk(window, Disk(device="/dev/sdz", model="Piccola", size_gb=8.0, removable=True,
+                          size_bytes=8 * 10**9))
+    with pytest.raises(BackendError, match="servono almeno 18 GB, il disco ne ha 8"):
+        window.build_request()
+
+
+def test_build_request_refuses_the_drive_the_iso_is_on(window, fake_iso, monkeypatch):
+    window.iso_edit.setText(fake_iso)
+    monkeypatch.setattr(gui_app.disks, "disks_holding", lambda path: {"/dev/sdz"})
+    with pytest.raises(BackendError, match="ISO si trova proprio sul disco"):
+        window.build_request()
+
+
+def test_build_request_reports_a_missing_iso_file(window, tmp_path):
+    window.iso_edit.setText(str(tmp_path / "sparita.iso"))
+    with pytest.raises(BackendError, match="File ISO non trovato"):
+        window.build_request()
+
+
+def test_build_request_remembers_which_drive_was_confirmed(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    assert window.build_request().expected_disk == FAKE_DISK.identity()
+
+
+def test_a_too_small_drive_never_reaches_the_confirmation(window, tmp_path, monkeypatch):
+    asked: list[str] = []
+    monkeypatch.setattr(
+        gui_app.QInputDialogCompat,
+        "get_text",
+        staticmethod(lambda *a: asked.append("asked") or (gui_app.CONFIRM_WORD, True)),
+    )
+    monkeypatch.setattr(gui_app.QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+    iso = tmp_path / "big.iso"
+    with open(iso, "wb") as handle:
+        handle.truncate(6 * 10**9)
+    window.iso_edit.setText(str(iso))
+    use_disk(window, Disk(device="/dev/sdz", model="Piccola", size_gb=8.0, removable=True))
+    window._start()
+    assert asked == []
+    assert not window.running

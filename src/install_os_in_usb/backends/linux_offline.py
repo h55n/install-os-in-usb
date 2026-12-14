@@ -39,7 +39,7 @@ from install_os_in_usb.backends.base import (
     Requirement,
     UserSettings,
 )
-from install_os_in_usb.core import privileges, unmount
+from install_os_in_usb.core import disks, privileges, unmount
 
 # The ISO9660 logical sector size.  Every extent address is in these units.
 SECTOR_SIZE = 2048
@@ -616,6 +616,7 @@ class LinuxOfflineBackend:
         os.makedirs(root)
 
         progress(5, f"Preparazione del disco {request.disk_device}…")
+        disks.ensure_unchanged(request.disk_device, request.expected_disk)
         for line in unmount.release_disk(request.disk_device):
             progress(None, line)
         self._check_cancelled()

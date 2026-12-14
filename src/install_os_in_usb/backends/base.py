@@ -39,6 +39,21 @@ class UserSettings:
 
 
 @dataclass(frozen=True)
+class DiskIdentity:
+    """What the user saw when they picked the drive.
+
+    Device names are not identities: unplug one stick and plug in another and
+    ``/dev/sdb`` or ``PhysicalDrive2`` now names a different drive.  Backends
+    compare this with a fresh reading right before they erase anything.
+    Empty or zero fields are unknown and are not compared.
+    """
+
+    model: str = ""
+    size_bytes: int = 0
+    serial: str = ""
+
+
+@dataclass(frozen=True)
 class InstallRequest:
     """Everything a backend needs in order to run an installation."""
 
@@ -52,6 +67,13 @@ class InstallRequest:
     # drive directly instead of booting an installer.
     secure_boot: bool = False
     user: UserSettings = field(default_factory=UserSettings)
+    # The drive as it was when the user confirmed; ``None`` skips the check
+    # (tests, and callers that have no listing to compare with).
+    expected_disk: DiskIdentity | None = None
+    # Windows offline mode only: which edition of install.wim/esd to apply,
+    # matched against the image names ("Pro", "Home"...).  Empty picks Pro
+    # when the image has it, otherwise the first edition.
+    windows_edition: str = ""
 
 
 @dataclass(frozen=True)

@@ -983,3 +983,20 @@ def test_cleanup_skips_rmtree_when_ismount_reports_active_mount(tmp_path, monkey
     backend._cleanup(lambda pct, msg: messages.append(msg), "/dev/sdz")
     assert marker.exists()
     assert any("non rimossa" in msg for msg in messages)
+
+
+def test_run_refuses_a_drive_that_changed_since_it_was_confirmed(orchestration, monkeypatch):
+    # The device name is re-read right before the drive is released: a stick
+    # swapped for another one in the meantime must not be erased.
+    from install_os_in_usb.backends.base import DiskIdentity
+    from install_os_in_usb.core.disks import Disk
+
+    swapped = Disk(device="/dev/sdz", model="Disco di backup", size_gb=2000.0, removable=True)
+    monkeypatch.setattr(linux_offline.disks, "list_removable_disks", lambda: [swapped])
+    request = make_request(
+        orchestration["request"].iso_path,
+        expected_disk=DiskIdentity(model="Chiavetta", size_bytes=32 * 10**9),
+    )
+    with pytest.raises(BackendError, match="non è più il disco che hai scelto"):
+        orchestration["backend"].run(request, lambda percent, text: None)
+    assert orchestration["commands"] == []

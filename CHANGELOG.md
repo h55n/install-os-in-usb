@@ -10,6 +10,13 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+### Added
+
+- **The package is on PyPI**: `pip install install-os-in-usb`. It installs the
+  program, not the system tools it drives — QEMU, the UEFI firmware and the rest
+  still have to be installed separately, and the self-contained packages arrive
+  with v0.4.
+
 ### Changed
 
 - The project is ready to be published on PyPI. The licence is declared as an SPDX

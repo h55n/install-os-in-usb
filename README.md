@@ -57,7 +57,21 @@ Two modes, one that works for every system and one optimised per distribution:
 - **Linux host** (Ubuntu 22.04+ / Debian 12+): Python 3.11+, `qemu-system-x86`, `ovmf`, `wimtools`, `squashfs-tools`, `parted`, `polkit`. Optional: `swtpm` for Windows 11.
 - **Windows 11 host**: Python 3.11+, QEMU for Windows, wimlib (binaries). Requires administrator privileges.
 
-## Installation (development)
+## Installation
+
+```bash
+pip install install-os-in-usb
+install-os-in-usb                # or: python -m install_os_in_usb
+```
+
+[![PyPI](https://img.shields.io/pypi/v/install-os-in-usb)](https://pypi.org/project/install-os-in-usb/)
+
+This installs the program, **not** the system tools it drives. QEMU, the UEFI
+firmware and the rest of the list above still have to be installed separately;
+the **Controlla requisiti** button tells you what is missing. Self-contained
+packages — an AppImage, a `.deb` and a Windows installer — arrive with v0.4.
+
+## Installation (from source, for development)
 
 ```bash
 git clone https://github.com/hackinglabs-stack/install-os-in-usb.git

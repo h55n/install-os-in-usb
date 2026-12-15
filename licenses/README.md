@@ -15,5 +15,10 @@ in [`../LICENSE`](../LICENSE), and
 [`../THIRD-PARTY-LICENSES.md`](../THIRD-PARTY-LICENSES.md) says what is
 bundled and how to replace it.
 
+The licences of the other bundled components are not kept here. They change
+with the version of the component, so each package takes them from the very
+copy it bundles while it is built: the Windows package from the Python and
+the PyInstaller it was frozen with (see `packaging/windows/build.ps1`).
+
 The Debian package bundles nothing, so it carries neither file: it refers to
 `/usr/share/common-licenses` as Debian policy requires.

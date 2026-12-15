@@ -185,6 +185,34 @@ Invoke-Tool "Copying the licence texts" {
         -Destination $LicenceDir -Force
 }
 
+# The folder holds CPython as well: python3xx.dll, the standard library in
+# base_library.zip, the extension modules, and what CPython's Windows build
+# links (OpenSSL, libffi, bzip2, the Microsoft C runtime).  Their terms are
+# the LICENSE.txt at the root of every Windows installation of Python.  It is
+# copied from the interpreter that was just frozen, not kept in the
+# repository: the text changes with the Python version, and the copy that
+# ships has to be the one that belongs to the files that ship.
+$BasePrefix = Invoke-Tool "Locating the Python that was frozen" {
+    & $VenvPython -I -c "import sys; print(sys.base_prefix)"
+}
+$PythonLicence = Join-Path ([string]$BasePrefix).Trim() "LICENSE.txt"
+if (-not (Test-Path -LiteralPath $PythonLicence -PathType Leaf)) {
+    throw ("$PythonLicence not found: the package bundles this Python and must " +
+        "carry its licence.  Build with a regular CPython for Windows " +
+        "(python.org, actions/setup-python), which has LICENSE.txt in its folder.")
+}
+Copy-Item -LiteralPath $PythonLicence `
+    -Destination (Join-Path $AppDir "licenses\Python-LICENSE.txt") -Force
+
+# PyInstaller's bootloader and run-time hooks are inside the executable.  Its
+# licence allows that for a program under any licence; the text comes from the
+# PyInstaller that did the freezing, for the same reason as Python's.
+$PyInstallerLicence = Invoke-Tool "Locating PyInstaller's licence" {
+    & $VenvPython -I -c "from importlib.metadata import files; print(next(f.locate() for f in files('pyinstaller') if f.name == 'COPYING.txt'))"
+}
+Copy-Item -LiteralPath ([string]$PyInstallerLicence).Trim() `
+    -Destination (Join-Path $AppDir "licenses\PyInstaller-COPYING.txt") -Force
+
 $Zip = Join-Path $Dist "$Name-$Version-windows-x64.zip"
 if (Test-Path -LiteralPath $Zip) {
     Remove-Item -LiteralPath $Zip -Force

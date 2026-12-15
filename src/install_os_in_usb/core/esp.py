@@ -22,6 +22,7 @@ when the removable path is missing, copies the installed loader there:
   ``systemd-bootx64.efi`` as ``BOOTX64.EFI``.
 
 An existing ``BOOTX64.EFI`` is never touched: it is what the installer chose.
+Neither is anything else already in ``EFI/BOOT``: files are only ever added.
 Everything here is best effort and reports instead of raising - the
 installation has already happened, and a failed check must not turn it into
 an error.
@@ -97,7 +98,9 @@ class FallbackPlan:
 
     ``status`` is ``"ok"`` (the removable path is there), ``"repair"``
     (``copies`` will create it) or ``"missing"`` (nothing usable was found).
-    ``copies`` are ``(source, destination)`` paths relative to the ESP.
+    ``copies`` are ``(source, destination)`` paths relative to the ESP, in the
+    order to make them: what ``BOOTX64.EFI`` loads first, ``BOOTX64.EFI``
+    itself last.  No destination in it exists yet.
     """
 
     status: str
@@ -142,14 +145,22 @@ def plan_fallback(files: dict[str, str]) -> FallbackPlan:
             needed = [present(vendor, name) for name in layout.required]
             if not first or not all(needed):
                 continue
-            copies = [(first, REMOVABLE_PATH)]
+            copies = []
             for name in (*layout.required, *layout.optional):
                 source = present(vendor, name)
                 destination = f"EFI/BOOT/{name}"
-                # A loader found in EFI/BOOT itself already has its
-                # companions where they belong.
-                if source and source.lower() != destination.lower():
+                if not source:
+                    continue
+                existing = files.get(destination.lower())
+                if existing is None:
                     copies.append((source, destination))
+                elif existing != source:
+                    # Somebody put it there; it is not ours to replace.  (A
+                    # loader found in EFI/BOOT itself is its own companion.)
+                    notes = (*notes, f"Nota: {existing} c'era già ed è rimasto com'era.")
+            # Last: firmware starts BOOTX64.EFI as soon as it exists, so by
+            # then everything it loads has to be in place.
+            copies.append((first, REMOVABLE_PATH))
             return FallbackPlan("repair", tuple(copies), first, notes)
     kernels = sorted(files[path] for path in files if _KERNEL_IMAGES.match(path))
     if kernels:
@@ -173,6 +184,32 @@ def esp_files(root: str) -> dict[str, str]:
     return found
 
 
+def _copy_into_place(root: str, source: str, destination: str) -> None:
+    """Copy one file on the ESP so that it is either absent or complete.
+
+    The data is written to ``<name>.tmp``, flushed to the drive and only then
+    given its real name.  A full partition, a pulled drive or a killed
+    program therefore never leaves a truncated loader under a name firmware
+    would start - it leaves a ``.tmp`` nobody looks for, or nothing.
+    """
+    target = os.path.join(root, *destination.split("/"))
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    partial = target + ".tmp"
+    try:
+        with (
+            open(os.path.join(root, *source.split("/")), "rb") as reader,
+            open(partial, "wb") as writer,
+        ):
+            shutil.copyfileobj(reader, writer)
+            writer.flush()
+            os.fsync(writer.fileno())
+        os.replace(partial, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(partial)
+        raise
+
+
 def repair_fallback(root: str) -> list[str]:
     """Apply :func:`plan_fallback` to the ESP mounted at ``root``."""
     plan = plan_fallback(esp_files(root))
@@ -189,9 +226,7 @@ def repair_fallback(root: str) -> list[str]:
             *messages,
         ]
     for source, destination in plan.copies:
-        target = os.path.join(root, *destination.split("/"))
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        shutil.copyfile(os.path.join(root, *source.split("/")), target)
+        _copy_into_place(root, source, destination)
     return [
         f"Aggiunto EFI/BOOT/BOOTX64.EFI (copia di {plan.source}): senza, il disco si "
         "sarebbe avviato solo nella macchina virtuale.",

@@ -130,6 +130,57 @@ def test_repair_leaves_a_working_drive_untouched(tmp_path):
     assert "presente" in messages[0]
 
 
+def test_repair_never_overwrites_what_is_already_next_to_the_loader(tmp_path):
+    make_esp(tmp_path, {
+        "EFI/debian/shimx64.efi": b"shim", "EFI/debian/grubx64.efi": b"grub",
+        "EFI/debian/grub.cfg": b"vendor config", "EFI/BOOT/grub.cfg": b"the user's own",
+    })
+    messages = esp.repair_fallback(str(tmp_path))
+    boot = tmp_path / "EFI" / "BOOT"
+    assert (boot / "grub.cfg").read_bytes() == b"the user's own"
+    assert (boot / "BOOTX64.EFI").read_bytes() == b"shim"
+    assert (boot / "grubx64.efi").read_bytes() == b"grub"
+    assert any("EFI/BOOT/grub.cfg" in message and "rimasto" in message for message in messages)
+
+
+def test_the_loader_firmware_starts_is_the_last_file_to_appear(tmp_path, monkeypatch):
+    make_esp(tmp_path, {
+        "EFI/debian/shimx64.efi": b"shim", "EFI/debian/grubx64.efi": b"grub",
+        "EFI/debian/mmx64.efi": b"mm", "EFI/debian/grub.cfg": b"cfg",
+    })
+    appeared: list[str] = []
+    replace = esp.os.replace
+
+    def recording(source, target):
+        replace(source, target)
+        appeared.append(esp.os.path.basename(target))
+
+    monkeypatch.setattr(esp.os, "replace", recording)
+    esp.repair_fallback(str(tmp_path))
+    assert sorted(appeared[:-1]) == ["grub.cfg", "grubx64.efi", "mmx64.efi"]
+    assert appeared[-1] == "BOOTX64.EFI"
+
+
+def test_a_copy_that_fails_half_way_leaves_no_loader_to_start(tmp_path, monkeypatch):
+    make_esp(tmp_path, {"EFI/debian/shimx64.efi": b"shim", "EFI/debian/grubx64.efi": b"grub"})
+    copy = esp.shutil.copyfileobj
+
+    def partition_full(reader, writer):
+        if writer.name.endswith("BOOTX64.EFI.tmp"):
+            writer.write(b"sh")
+            raise OSError(28, "No space left on device")
+        copy(reader, writer)
+
+    monkeypatch.setattr(esp.shutil, "copyfileobj", partition_full)
+    with pytest.raises(OSError, match="No space left"):
+        esp.repair_fallback(str(tmp_path))
+    # The dependency is there and whole; the name firmware starts is not
+    # there at all, truncated or otherwise.
+    boot = tmp_path / "EFI" / "BOOT"
+    assert sorted(path.name for path in boot.iterdir()) == ["grubx64.efi"]
+    assert (boot / "grubx64.efi").read_bytes() == b"grub"
+
+
 def test_repair_warns_when_there_is_nothing_to_copy(tmp_path):
     make_esp(tmp_path, {"notes.txt": b"x"})
     assert esp.repair_fallback(str(tmp_path))[0].startswith("Attenzione")

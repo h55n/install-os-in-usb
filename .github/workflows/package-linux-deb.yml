@@ -59,6 +59,14 @@ jobs:
             exit 1
           fi
 
+      # build_deb.py builds the wheel with the setuptools it finds, so that
+      # one is installed from the pinned file first; pip would otherwise fetch
+      # the newest release into the package at every build.
+      - name: Install the pinned build backend
+        run: >-
+          python -m pip install --disable-pip-version-check --only-binary :all:
+          --require-hashes -r packaging/build-requirements.txt
+
       # The commit date rather than the build time dates the changelog entry
       # and the files, so two builds of the same commit carry the same dates.
       - name: Build

@@ -10,8 +10,10 @@ PyPI gets (the code and the icon declared as package data), under
 entry, AppStream metadata and icons from ``packaging/linux``; and the Debian
 copyright file and changelog.
 
-Without ``--wheel`` the wheel is built first with ``pip wheel``; pass one to
-build on a machine whose Python has no pip.  Neither debhelper nor root is
+Without ``--wheel`` the wheel is built first with ``pip wheel`` and the
+setuptools that is installed, so nothing is downloaded: the workflow installs
+the one pinned in ``packaging/build-requirements.txt``.  Pass a wheel to build
+on a machine whose Python has no pip.  Neither debhelper nor root is
 needed: ``dpkg-deb --root-owner-group`` records every file as owned by root,
 and the modes are set here rather than inherited, so the result does not
 depend on the umask or on the file system the checkout lives on.
@@ -32,6 +34,7 @@ import datetime
 import email.utils
 import gzip
 import hashlib
+import importlib.util
 import io
 import os
 import re
@@ -144,7 +147,16 @@ def build_wheel(work: Path) -> Path:
     Not in the checkout itself: setuptools never empties ``build/lib``, so a
     module deleted from ``src`` since an earlier build would still end up in
     the wheel, and from there in the package.
+
+    With the setuptools of this Python rather than pip's build isolation,
+    which would fetch the newest one from PyPI for every build.
     """
+    if importlib.util.find_spec("setuptools") is None:
+        raise BuildError(
+            "setuptools is not installed: run "
+            f"'{sys.executable} -m pip install --require-hashes -r "
+            "packaging/build-requirements.txt', or pass --wheel"
+        )
     source = work / "source"
     for name in WHEEL_SOURCES:
         if (ROOT / name).is_dir():
@@ -155,7 +167,17 @@ def build_wheel(work: Path) -> Path:
             shutil.copy2(ROOT / name, source / name)
     into = work / "wheel"
     subprocess.run(
-        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(into), str(source)],
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--no-build-isolation",
+            "--wheel-dir",
+            str(into),
+            str(source),
+        ],
         check=True,
     )
     wheels = sorted(into.glob(f"{MODULE}-*.whl"))

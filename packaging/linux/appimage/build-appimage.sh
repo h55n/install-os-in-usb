@@ -44,8 +44,8 @@
 #      each pinned to one release and checked against its sha256;
 #   2. unpacks Python into AppDir/usr/python and installs PySide6-Essentials
 #      (hash-pinned in requirements.txt) and the project's wheel into it. The
-#      wheel is built by pip with the build backend pyproject.toml asks for
-#      (setuptools), fetched unpinned from PyPI as for the PyPI release;
+#      wheel is built with the setuptools hash-pinned in
+#      packaging/build-requirements.txt, which is removed again afterwards;
 #   3. removes what only a developer would use (pip, Tk, headers, Qt Designer);
 #   4. adds AppRun, the desktop entry, the AppStream metadata, the icons and
 #      the licence texts, those of the Python build included;
@@ -221,11 +221,17 @@ with open(sys.argv[1], "rb") as f:
 ' "$repo/pyproject.toml")
 echo "Building install-os-in-usb $version"
 
+# The build backend comes from the pinned file rather than from pip's build
+# isolation, which would download whatever setuptools is newest today into a
+# file that is then run as root.
+bundled_pip install --no-warn-script-location --only-binary=:all: --require-hashes \
+    --requirement "$repo/packaging/build-requirements.txt"
+
 # pip builds the wheel inside the source tree, and setuptools reuses what an
 # earlier build left in build/lib: a module deleted since then would still end
 # up in the wheel.
 rm -rf -- "$work/wheel" "$repo/build/lib" "$repo"/build/bdist.*
-bundled_pip wheel --no-deps --wheel-dir "$work/wheel" "$repo"
+bundled_pip wheel --no-deps --no-build-isolation --wheel-dir "$work/wheel" "$repo"
 wheel=$(find "$work/wheel" -maxdepth 1 -name "install_os_in_usb-$version-*.whl" -print -quit)
 [ -n "$wheel" ] || die "pip did not produce a wheel for version $version"
 
@@ -256,8 +262,9 @@ echo "Took $(find "$py_licenses" -type f | wc -l) licence files from the Python 
 echo "Removing what the running program never loads"
 # pip is of no use inside a read-only image, and the scripts it wrote to bin/
 # start with #! lines that point into this build folder. AppRun only needs
-# the interpreter and its python3 link.
-bundled_pip uninstall --yes pip
+# the interpreter and its python3 link. setuptools was only there to build
+# the wheel.
+bundled_pip uninstall --yes setuptools pip
 find "$py_root/bin" -mindepth 1 ! -name "python$PYTHON_MINOR" ! -name python3 -delete
 # Tk, IDLE and turtle (the interface is Qt); libpython, which is only for
 # embedding since the python executable is linked statically; headers,

@@ -113,9 +113,13 @@ Write-Host "Building $Name $Version"
 Invoke-Tool "Creating the build environment" {
     & $Python -m venv --clear $Venv
 }
+# Two files, one resolution: build-requirements.txt holds the setuptools every
+# package builds the wheel with, requirements.txt what only this one needs.
 Invoke-Tool "Installing the pinned build tools" {
     & $VenvPython -m pip install --disable-pip-version-check --no-input `
-        --require-hashes --only-binary ":all:" -r (Join-Path $Here "requirements.txt")
+        --require-hashes --only-binary ":all:" `
+        -r (Join-Path $Root "packaging\build-requirements.txt") `
+        -r (Join-Path $Here "requirements.txt")
 }
 
 # setuptools builds in the source tree; a build\lib left over from an older

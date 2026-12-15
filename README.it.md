@@ -35,7 +35,7 @@ versione della release, per esempio `0.4.0`:
 | Installer per Windows | Windows 10/11, 64 bit | `install-os-in-usb-<ver>-setup.exe` |
 | Windows portabile | Windows 10/11, 64 bit, senza installazione | `install-os-in-usb-<ver>-windows-x64.zip` |
 | AppImage | Linux a 64 bit (x86_64) con glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 o più recenti | `install-os-in-usb-<ver>-x86_64.AppImage` |
-| Pacchetto Debian | Debian 13 e Ubuntu 26.04 o più recenti | `install-os-in-usb_<ver>_all.deb` |
+| Pacchetto Debian | Debian 13, Ubuntu 24.10 o più recenti. **Non Ubuntu 24.04 LTS**: non ha i pacchetti PySide6, lì serve l'AppImage | `install-os-in-usb_<ver>_all.deb` |
 
 I pacchetti contengono il programma, non gli strumenti di sistema che usa: QEMU, il
 firmware UEFI e gli strumenti di partizionamento vengono dal tuo sistema, come

@@ -34,7 +34,7 @@ release version, for example `0.4.0`:
 | Windows installer | Windows 10/11, 64-bit | `install-os-in-usb-<ver>-setup.exe` |
 | Windows portable | Windows 10/11, 64-bit, nothing to install | `install-os-in-usb-<ver>-windows-x64.zip` |
 | AppImage | 64-bit (x86_64) Linux with glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 or newer | `install-os-in-usb-<ver>-x86_64.AppImage` |
-| Debian package | Debian 13 and Ubuntu 26.04 or newer | `install-os-in-usb_<ver>_all.deb` |
+| Debian package | Debian 13, Ubuntu 24.10 or newer. **Not Ubuntu 24.04 LTS** — it has no PySide6 packages, so use the AppImage there | `install-os-in-usb_<ver>_all.deb` |
 
 The packages contain the program, not the system tools it drives: QEMU, the UEFI
 firmware and the partitioning tools come from your system, as listed under

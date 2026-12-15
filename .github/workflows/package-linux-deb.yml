@@ -105,23 +105,37 @@ jobs:
 
       # Errors fail the job. Warnings do not, but they are listed in the job
       # summary and as annotations, so they stay in sight.
+      #
+      # The report quotes file names and field values out of the package, and
+      # on a pull request the package is whatever the pull request builds. So
+      # the report is handled as text from a stranger everywhere it goes:
+      # - control characters are dropped before anything else reads it;
+      # - it is printed between stop-commands markers, so a line that starts
+      #   with "::" is shown and not obeyed as a workflow command;
+      # - in the summary every line is indented, which Markdown shows as code
+      #   and which no line can end, unlike a fence of backquotes;
+      # - an annotation carries one line with its "%" escaped, since %0A in
+      #   a command's text would be read as a line break.
       - name: Run lintian
         run: |
           status=0
-          lintian --display-info --fail-on error dist/*.deb > lintian.txt 2>&1 || status=$?
+          lintian --display-info --fail-on error dist/*.deb > lintian.raw 2>&1 || status=$?
+          tr -d '\000-\010\013-\037\177' < lintian.raw > lintian.txt
+          marker=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$marker"
           cat lintian.txt
+          echo "::$marker::"
           {
             echo "### lintian"
-            echo '```'
-            cat lintian.txt
-            echo '```'
+            echo
+            sed 's/^/    /' lintian.txt
           } >> "$GITHUB_STEP_SUMMARY"
           grep -E '^(E|W): ' lintian.txt | while IFS= read -r line; do
             case "$line" in
               E:*) level=error ;;
               *) level=warning ;;
             esac
-            echo "::$level title=lintian::$line"
+            echo "::$level title=lintian::${line//\%/%25}"
           done || true
           exit "$status"
 

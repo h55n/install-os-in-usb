@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from xml.sax.saxutils import escape
 
 from install_os_in_usb.backends.base import BackendError, UserSettings
-from install_os_in_usb.backends.windows_zones import WINDOWS_TIME_ZONES
+from install_os_in_usb.backends.windows_zones import NO_WINDOWS_ZONE, WINDOWS_TIME_ZONES
 
 # OFFLINE_INTERNAL: internal disks offline, external disks and the boot disk
 # online (VDS_SAN_POLICY).
@@ -189,6 +189,12 @@ def windows_time_zone(timezone: str) -> str:
         return WINDOWS_TIME_ZONES[timezone]
     except KeyError:
         pass
+    if timezone in NO_WINDOWS_ZONE:
+        # A real place, spelled right: a "did you mean" would be an insult.
+        raise BackendError(
+            f"Windows non ha un fuso orario per {timezone}. Scegline uno con lo stesso "
+            "orario, per esempio UTC, e correggilo in Windows se serve."
+        )
     # Usually a typo or the wrong capitals: name what it probably was.
     by_lower = {name.lower(): name for name in WINDOWS_TIME_ZONES}
     close = difflib.get_close_matches(timezone.lower(), list(by_lower), n=3, cutoff=0.6)

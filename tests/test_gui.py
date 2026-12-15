@@ -8,7 +8,12 @@ from __future__ import annotations
 
 import pytest
 
-from install_os_in_usb.backends.base import BackendError, InstallMode
+from install_os_in_usb.backends.base import (
+    OFFERED_LOCALES,
+    OFFERED_TIME_ZONES,
+    BackendError,
+    InstallMode,
+)
 from install_os_in_usb.core.disks import Disk
 from install_os_in_usb.gui import app as gui_app
 
@@ -186,6 +191,27 @@ def test_offline_mode_builds_a_request_with_the_account(window, fake_iso):
     assert request.user.hostname == "chiavetta"
     assert request.user.locale == "en_GB.UTF-8"
     assert request.user.timezone == "Europe/London"
+
+
+def test_the_form_shows_the_lists_the_backends_are_tested_against(window):
+    # One list, read by the form and by the tests of both offline backends:
+    # the form cannot offer something a backend then refuses.
+    zones = window.timezone_combo
+    assert [zones.itemText(i) for i in range(zones.count())] == list(OFFERED_TIME_ZONES)
+    locales = window.locale_combo
+    assert [locales.itemText(i) for i in range(locales.count())] == list(OFFERED_LOCALES)
+    assert zones.currentText() == "Europe/Rome" and locales.currentText() == "it_IT.UTF-8"
+    assert {"Asia/Kolkata", "America/Mexico_City", "Africa/Johannesburg"} <= set(
+        OFFERED_TIME_ZONES
+    )
+
+
+def test_a_time_zone_that_is_not_in_the_list_can_still_be_typed(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    fill_offline_form(window)
+    window.timezone_combo.setCurrentText("Asia/Kathmandu")
+    assert window.build_request().user.timezone == "Asia/Kathmandu"
 
 
 def test_offline_mode_needs_a_username(window, fake_iso):

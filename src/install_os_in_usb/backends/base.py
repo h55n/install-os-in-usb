@@ -23,6 +23,35 @@ class BackendError(RuntimeError):
     """
 
 
+# What the form offers for the two fields below.  Both are editable, so these
+# are suggestions and not limits; the first of each is the default.  Every
+# entry has to be one both offline backends accept, which the tests check
+# against the backends themselves rather than against a copy of the list.
+OFFERED_LOCALES: tuple[str, ...] = (
+    "it_IT.UTF-8", "en_US.UTF-8", "en_GB.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8",
+)
+# Around the world, west of Rome last: a drive made here may be meant for
+# somebody anywhere.  Names as the tz database spells them today.
+OFFERED_TIME_ZONES: tuple[str, ...] = (
+    "Europe/Rome", "Europe/London", "Europe/Dublin", "Europe/Lisbon", "Europe/Madrid",
+    "Europe/Paris", "Europe/Brussels", "Europe/Amsterdam", "Europe/Berlin", "Europe/Zurich",
+    "Europe/Vienna", "Europe/Stockholm", "Europe/Warsaw", "Europe/Athens",
+    "Europe/Bucharest", "Europe/Helsinki", "Europe/Kyiv", "Europe/Istanbul",
+    "Europe/Moscow",
+    "Africa/Casablanca", "Africa/Lagos", "Africa/Cairo", "Africa/Nairobi",
+    "Africa/Johannesburg",
+    "Asia/Dubai", "Asia/Tehran", "Asia/Karachi", "Asia/Kolkata", "Asia/Dhaka",
+    "Asia/Bangkok", "Asia/Jakarta", "Asia/Shanghai", "Asia/Hong_Kong", "Asia/Singapore",
+    "Asia/Manila", "Asia/Seoul", "Asia/Tokyo",
+    "Australia/Perth", "Australia/Sydney", "Pacific/Auckland", "Pacific/Honolulu",
+    "America/Anchorage", "America/Los_Angeles", "America/Denver", "America/Chicago",
+    "America/New_York", "America/Toronto", "America/Mexico_City", "America/Bogota",
+    "America/Lima", "America/Santiago", "America/Argentina/Buenos_Aires",
+    "America/Sao_Paulo",
+    "UTC",
+)
+
+
 @dataclass(frozen=True)
 class UserSettings:
     """Settings for the account created by the offline backends.
@@ -34,8 +63,8 @@ class UserSettings:
     username: str = ""
     password: str = ""
     hostname: str = ""
-    locale: str = "it_IT.UTF-8"
-    timezone: str = "Europe/Rome"
+    locale: str = OFFERED_LOCALES[0]
+    timezone: str = OFFERED_TIME_ZONES[0]
 
 
 @dataclass(frozen=True)

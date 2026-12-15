@@ -8,7 +8,12 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from install_os_in_usb.backends import unattend
-from install_os_in_usb.backends.base import BackendError, UserSettings
+from install_os_in_usb.backends.base import (
+    OFFERED_LOCALES,
+    OFFERED_TIME_ZONES,
+    BackendError,
+    UserSettings,
+)
 
 NS = {"u": "urn:schemas-microsoft-com:unattend"}
 
@@ -179,9 +184,24 @@ def test_windows_time_zone(timezone, expected):
     assert unattend.windows_time_zone(timezone) == expected
 
 
-def test_every_time_zone_the_window_offers_is_known():
-    for timezone in ("Europe/Rome", "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC"):
+def test_every_time_zone_the_form_offers_is_known():
+    # Read from the list the form itself shows, not from a copy of it.
+    assert len(OFFERED_TIME_ZONES) > 40
+    for timezone in OFFERED_TIME_ZONES:
         unattend.windows_time_zone(timezone)  # must not raise
+
+
+def test_every_language_the_form_offers_is_known():
+    for locale in OFFERED_LOCALES:
+        unattend.windows_language(locale)  # must not raise
+
+
+def test_the_form_offers_the_whole_world_and_the_defaults_first():
+    areas = {timezone.split("/", 1)[0] for timezone in OFFERED_TIME_ZONES}
+    assert {"Europe", "Africa", "Asia", "Australia", "Pacific", "America", "UTC"} <= areas
+    assert len(set(OFFERED_TIME_ZONES)) == len(OFFERED_TIME_ZONES)
+    defaults = UserSettings()
+    assert (defaults.locale, defaults.timezone) == (OFFERED_LOCALES[0], OFFERED_TIME_ZONES[0])
 
 
 # The table this module had before it was generated from CLDR: 35 entries
@@ -225,23 +245,35 @@ def test_the_time_zone_table_covers_the_world_and_is_well_formed():
         assert windows == windows.strip() and windows
 
 
-def test_the_time_zones_this_machine_knows_are_all_covered():
-    # Where the system has the tz database (every Linux CI job), its names
-    # have to be ones the program can translate.  Not all of them can be:
-    # Windows has no zone for the Troll research station, and a zone tzdata
-    # has just created reaches CLDR a release later.  A handful is that; more
-    # is a hole in the table, and the names are in the failure message.
-    zoneinfo = pytest.importorskip("zoneinfo")
-    names = zoneinfo.available_timezones()
-    if not names:
-        pytest.skip("no tz database on this machine")
-    not_places = {"Factory", "localtime", "posixrules"}
-    unknown = sorted(
-        name for name in names
-        if name not in unattend.WINDOWS_TIME_ZONES and name not in not_places
-    )
-    assert len(unknown) <= 3, unknown
-    assert "Antarctica/Troll" not in unattend.WINDOWS_TIME_ZONES  # CLDR maps it to nothing
+# Whether the table covers the tz database is checked where the table is made:
+# packaging/update_windows_zones.py refuses to write it unless every name of
+# the tz release it is pinned to has a Windows zone or a stated reason not to.
+# It is deliberately not checked here against the tz database of the machine
+# running the tests.  That made the suite's colour depend on the machine: red
+# on one whose tzdata ships the legacy POSIX zones, and red again, on every
+# machine in turn, each time IANA creates a zone (America/Coyhaique, 2025).
+def test_the_legacy_us_zones_keep_their_clock():
+    # Real zones of the tz database that CLDR lists with no Windows zone.
+    # Unmapped, a typed "EST5EDT" was refused with "Forse intendevi EST", and
+    # EST is a fixed UTC-5 with no daylight saving: an hour off, half the year.
+    assert unattend.windows_time_zone("EST5EDT") == "Eastern Standard Time"
+    assert unattend.windows_time_zone("CST6CDT") == "Central Standard Time"
+    assert unattend.windows_time_zone("MST7MDT") == "Mountain Standard Time"
+    assert unattend.windows_time_zone("PST8PDT") == "Pacific Standard Time"
+    for posix, place in (("EST5EDT", "America/New_York"), ("PST8PDT", "America/Los_Angeles")):
+        assert unattend.windows_time_zone(posix) == unattend.windows_time_zone(place)
+    # The fixed-offset ones are a different clock, and stay that way.
+    assert unattend.windows_time_zone("EST") != unattend.windows_time_zone("EST5EDT")
+
+
+def test_a_place_windows_has_no_zone_for_is_refused_as_that():
+    # The table and this list are generated together, so they cannot disagree.
+    assert unattend.NO_WINDOWS_ZONE
+    assert not unattend.NO_WINDOWS_ZONE & set(unattend.WINDOWS_TIME_ZONES)
+    for timezone in unattend.NO_WINDOWS_ZONE:
+        with pytest.raises(BackendError, match="Windows non ha un fuso orario") as refused:
+            unattend.windows_time_zone(timezone)
+        assert "Forse intendevi" not in str(refused.value)
 
 
 def test_an_unknown_time_zone_is_refused_with_the_names_it_resembles():

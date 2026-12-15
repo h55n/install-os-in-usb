@@ -34,7 +34,7 @@
 | `backends/linux_offline.py` | Motore offline Debian/Ubuntu (v0.2): GPT, unsquashfs, chroot, GRUB UEFI rimovibile. |
 | `backends/windows_offline.py` | Motore offline Windows (v0.3, da Windows): diskpart, DISM, unattend.xml, SAN policy, bcdboot. |
 | `backends/unattend.py` | I file di risposte di Windows, come funzioni pure: quello che la modalità VM passa all'installazione e quello scritto in un'immagine applicata. |
-| `backends/windows_zones.py` | I nomi IANA dei fusi orari e il fuso di Windows a cui ciascuno appartiene. Generato da Unicode CLDR con `packaging/update_windows_zones.py`; non si modifica a mano. |
+| `backends/windows_zones.py` | I nomi IANA dei fusi orari e il fuso di Windows a cui ciascuno appartiene. Generato da `packaging/update_windows_zones.py` a partire da Unicode CLDR e dal database tz di IANA, entrambi fissati per versione e checksum; lo script si rifiuta di scrivere una tabella che non copre quella versione di tz. Non si modifica a mano. |
 
 I backend non toccano mai Qt e l'interfaccia non lancia mai un sottoprocesso:
 tutto passa attraverso `InstallRequest` e la funzione di avanzamento, così in

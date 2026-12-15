@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
 from install_os_in_usb import __version__, resources
 from install_os_in_usb.backends import registry, vm
 from install_os_in_usb.backends.base import (
+    OFFERED_LOCALES,
+    OFFERED_TIME_ZONES,
     BackendError,
     InstallMode,
     InstallRequest,
@@ -169,14 +171,14 @@ class MainWindow(QMainWindow):
         form.addRow("Nome del computer:", self.hostname_edit)
         self.locale_combo = QComboBox()
         self.locale_combo.setEditable(True)
-        self.locale_combo.addItems(
-            ["it_IT.UTF-8", "en_US.UTF-8", "en_GB.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8"]
-        )
+        self.locale_combo.addItems(OFFERED_LOCALES)
         form.addRow("Lingua del sistema:", self.locale_combo)
         self.timezone_combo = QComboBox()
         self.timezone_combo.setEditable(True)
-        self.timezone_combo.addItems(
-            ["Europe/Rome", "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC"]
+        self.timezone_combo.addItems(OFFERED_TIME_ZONES)
+        self.timezone_combo.setToolTip(
+            "Scegli dall'elenco o scrivi qualsiasi fuso nella forma Continente/Città, "
+            "per esempio Asia/Kolkata o America/Mexico_City."
         )
         form.addRow("Fuso orario:", self.timezone_combo)
         # Offline Windows only: which edition of install.wim/esd to apply.

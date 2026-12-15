@@ -146,11 +146,20 @@ REGENERATE_INITRAMFS = (
 # ISO9660 directory record flag bit 7: file has additional extents (> 4 GiB).
 _ISO_FLAG_MULTI_EXTENT = 0x80
 
-_USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$")
-_TIMEZONE_RE = re.compile(r"^[A-Za-z0-9_+/-]+$")
+# Checked with fullmatch(): "$" also matches just before a trailing newline, and
+# "mario\n" is not a user name.
+_USERNAME_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+_HOSTNAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}")
+_TIMEZONE_RE = re.compile(r"[A-Za-z0-9_+/-]+")
 # The GECOS field is colon-separated, and a newline would end the passwd line.
 _FULL_NAME_FORBIDDEN = (":", "\n", "\r")
+# A glibc locale name: language, then optionally _TERRITORY, .codeset and
+# @modifier ("it_IT.UTF-8", "ca_ES@valencia", "es_419", "C.UTF-8").  It is
+# written inside double quotes into /etc/default/locale, which the installed
+# system's scripts source as root - so nothing that could end the quotes.
+_LOCALE_RE = re.compile(
+    r"[A-Za-z]{1,8}(_[A-Za-z0-9]{2,8})?(\.[A-Za-z0-9][A-Za-z0-9_-]*)?(@[A-Za-z0-9]+)?"
+)
 
 _READ_CHUNK = 1024 * 1024
 
@@ -545,15 +554,20 @@ def validate_request(request: InstallRequest) -> None:
     user = request.user
     if not user.username:
         raise BackendError("Nome utente mancante: la modalità offline crea un account.")
-    if not _USERNAME_RE.match(user.username):
+    if not _USERNAME_RE.fullmatch(user.username):
         raise BackendError(f"Nome utente non valido: {user.username}")
     if any(character in user.full_name for character in _FULL_NAME_FORBIDDEN):
         raise BackendError(
             "Nome e cognome non validi: non possono contenere «:» né ritorni a capo."
         )
-    if not _HOSTNAME_RE.match(hostname_of(user)):
+    if not _HOSTNAME_RE.fullmatch(hostname_of(user)):
         raise BackendError(f"Nome del computer non valido: {hostname_of(user)}")
-    if not _TIMEZONE_RE.match(user.timezone) or ".." in user.timezone:
+    if not _LOCALE_RE.fullmatch(user.locale):
+        raise BackendError(
+            f"Lingua del sistema non valida: {user.locale!r}. Deve avere la forma "
+            "it_IT.UTF-8."
+        )
+    if not _TIMEZONE_RE.fullmatch(user.timezone) or ".." in user.timezone:
         raise BackendError(f"Fuso orario non valido: {user.timezone}")
     if "\n" in user.password or "\r" in user.password:
         raise BackendError("La password non può contenere ritorni a capo.")

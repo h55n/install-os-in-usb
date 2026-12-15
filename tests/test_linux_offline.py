@@ -7,6 +7,7 @@ the backend is replaced with a recorder.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import subprocess
 from pathlib import Path
@@ -463,6 +464,60 @@ def test_validate_request_rejects_a_bad_hostname(fake_iso):
 def test_validate_request_rejects_a_traversing_timezone(fake_iso):
     user = UserSettings(username="mario", timezone="../../etc")
     with pytest.raises(BackendError, match="Fuso orario"):
+        validate_request(make_request(fake_iso, user=user))
+
+
+@pytest.mark.parametrize(
+    "locale",
+    [
+        'it_IT.UTF-8"\nrm -rf /home #',  # ends the quotes in /etc/default/locale
+        'it_IT.UTF-8"',
+        "it_IT.UTF-8\n",
+        "it_IT.UTF-8\r\nLC_ALL=x",
+        "$(reboot)",
+        "`reboot`",
+        "it IT",
+        "../../etc",
+        "",
+    ],
+)
+def test_validate_request_rejects_a_locale_that_is_not_a_locale_name(fake_iso, locale):
+    user = UserSettings(username="mario", locale=locale)
+    with pytest.raises(BackendError, match="Lingua del sistema"):
+        validate_request(make_request(fake_iso, user=user))
+
+
+@pytest.mark.parametrize(
+    "locale",
+    ["it_IT.UTF-8", "en_GB.UTF-8", "ca_ES@valencia", "ca_ES.UTF-8@valencia", "sr_RS@latin",
+     "es_419", "de_DE", "ja_JP.eucJP", "C.UTF-8", "POSIX"],
+)
+def test_validate_request_accepts_the_locale_names_glibc_uses(fake_iso, locale):
+    user = UserSettings(username="mario", locale=locale)
+    validate_request(make_request(fake_iso, user=user))  # must not raise
+    assert linux_offline.locale_content(user) == f'LANG="{locale}"\n'
+
+
+def test_a_bad_locale_is_refused_before_anything_is_written(orchestration):
+    request = orchestration["request"]
+    bad = dataclasses.replace(request.user, locale='it_IT.UTF-8"\nreboot')
+    orchestration["request"] = dataclasses.replace(request, user=bad)
+    with pytest.raises(BackendError, match="Lingua del sistema"):
+        run_collecting(orchestration)
+    # Not one command was run and not one file written: the drive is untouched.
+    assert orchestration["commands"] == []
+    assert orchestration["written"] == {}
+
+
+@pytest.mark.parametrize(
+    "field", ["username", "hostname", "timezone", "locale"],
+)
+def test_no_account_field_may_end_with_a_newline(fake_iso, field):
+    # "$" matches before a trailing newline, so "mario\n" used to pass.
+    good = {"username": "mario", "hostname": "pc-mario", "timezone": "Europe/Rome",
+            "locale": "it_IT.UTF-8"}
+    user = UserSettings(**{**good, field: good[field] + "\n"})
+    with pytest.raises(BackendError):
         validate_request(make_request(fake_iso, user=user))
 
 

@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from isoimage import build_iso
 
 from install_os_in_usb.backends import linux_offline
 from install_os_in_usb.backends.base import (
@@ -41,101 +42,6 @@ from install_os_in_usb.backends.linux_offline import (
     user_commands,
     validate_request,
 )
-
-
-# ----------------------------------------------------------------------
-# A tiny ISO9660 image, so the parser is tested on real bytes
-# ----------------------------------------------------------------------
-def _record(name: bytes, extent: int, size: int, directory: bool) -> bytes:
-    length = 33 + len(name)
-    if length % 2:
-        length += 1
-    record = bytearray(length)
-    record[0] = length
-    record[2:6] = extent.to_bytes(4, "little")
-    record[6:10] = extent.to_bytes(4, "big")
-    record[10:14] = size.to_bytes(4, "little")
-    record[14:18] = size.to_bytes(4, "big")
-    record[25] = 0x02 if directory else 0
-    record[32] = len(name)
-    record[33 : 33 + len(name)] = name
-    return bytes(record)
-
-
-def build_iso(path, files: dict[str, bytes]) -> str:
-    """Write a minimal ISO9660 image containing ``files`` and return its path."""
-    tree: dict = {}
-    for file_path, content in files.items():
-        node = tree
-        parts = file_path.split("/")
-        for part in parts[:-1]:
-            node = node.setdefault(part, {})
-        node[parts[-1]] = content
-
-    directory_lba: dict[str, int] = {}
-    file_lba: dict[str, int] = {}
-    next_lba = 20
-
-    def assign_directories(node: dict, current: str) -> None:
-        nonlocal next_lba
-        directory_lba[current] = next_lba
-        next_lba += 1
-        for name, child in node.items():
-            if isinstance(child, dict):
-                assign_directories(child, f"{current}/{name}" if current else name)
-
-    assign_directories(tree, "")
-    for file_path in sorted(files):
-        file_lba[file_path] = next_lba
-        next_lba += 1
-
-    directory_data: dict[str, bytes] = {}
-
-    def build_directory(node: dict, current: str, parent_lba: int) -> bytes:
-        records = [
-            _record(b"\x00", directory_lba[current], 0, True),
-            _record(b"\x01", parent_lba, 0, True),
-        ]
-        for name, child in node.items():
-            child_path = f"{current}/{name}" if current else name
-            if isinstance(child, dict):
-                size = len(directory_data[child_path])
-                records.append(
-                    _record(name.upper().encode(), directory_lba[child_path], size, True)
-                )
-            else:
-                records.append(
-                    _record(f"{name.upper()};1".encode(), file_lba[child_path], len(child), False)
-                )
-        data = b"".join(records)
-        return data + b"\x00" * (-len(data) % linux_offline.SECTOR_SIZE)
-
-    def fill(node: dict, current: str, parent_lba: int) -> None:
-        for name, child in node.items():
-            if isinstance(child, dict):
-                child_path = f"{current}/{name}" if current else name
-                fill(child, child_path, directory_lba[current])
-        directory_data[current] = build_directory(node, current, parent_lba)
-
-    fill(tree, "", directory_lba[""])
-
-    image = bytearray(linux_offline.SECTOR_SIZE * (next_lba + 1))
-    pvd = bytearray(linux_offline.SECTOR_SIZE)
-    pvd[0] = 1
-    pvd[1:6] = b"CD001"
-    pvd[6] = 1
-    pvd[156 : 156 + 34] = _record(
-        b"\x00", directory_lba[""], len(directory_data[""]), True
-    )
-    image[16 * linux_offline.SECTOR_SIZE : 17 * linux_offline.SECTOR_SIZE] = pvd
-    for directory, data in directory_data.items():
-        start = directory_lba[directory] * linux_offline.SECTOR_SIZE
-        image[start : start + len(data)] = data
-    for file_path, content in files.items():
-        start = file_lba[file_path] * linux_offline.SECTOR_SIZE
-        image[start : start + len(content)] = content
-    path.write_bytes(image)
-    return str(path)
 
 
 @pytest.fixture

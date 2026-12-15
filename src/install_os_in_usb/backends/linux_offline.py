@@ -191,9 +191,19 @@ def _directory_record(data: bytes, offset: int) -> tuple[bytes, int, int, int] |
 
 
 def _walk_iso_directory(
-    handle, extent: int, size: int, prefix: str, files: dict[str, tuple[int, int]]
+    handle,
+    directory: tuple[int, int],
+    prefix: str,
+    files: dict[str, tuple[int, int]],
+    strict: bool = True,
 ) -> None:
-    """Collect every file below one directory extent into ``files``."""
+    """Collect every file below one ``(extent, size)`` directory into ``files``.
+
+    A file in several extents (over 4 GiB) cannot be extracted by this
+    reader, so with ``strict`` it is an error.  Without, it is listed under
+    its first extent: enough for a caller that only asks which files exist.
+    """
+    extent, size = directory
     handle.seek(extent * SECTOR_SIZE)
     data = handle.read(size)
     offset = 0
@@ -212,17 +222,24 @@ def _walk_iso_directory(
         name = raw_name.decode("latin-1").split(";", 1)[0].lower()
         path = f"{prefix}/{name}" if prefix else name
         if flags & 0x02:
-            _walk_iso_directory(handle, child_extent, child_size, path, files)
+            _walk_iso_directory(handle, (child_extent, child_size), path, files, strict)
         else:
             if (flags & _ISO_FLAG_MULTI_EXTENT) or path in files:
-                raise BackendError(
-                    f"File multi-extent non supportato nella ISO (> 4 GiB): {path}"
-                )
+                if strict:
+                    raise BackendError(
+                        f"File multi-extent non supportato nella ISO (> 4 GiB): {path}"
+                    )
+                files.setdefault(path, (child_extent, child_size))
+                continue
             files[path] = (child_extent, child_size)
 
 
-def iso_index(iso_path: str | Path) -> dict[str, tuple[int, int]]:
-    """Return ``{path: (extent, size)}`` for every file in an ISO9660 image."""
+def iso_index(iso_path: str | Path, strict: bool = True) -> dict[str, tuple[int, int]]:
+    """Return ``{path: (extent, size)}`` for every file in an ISO9660 image.
+
+    ``strict=False`` lists files over 4 GiB instead of refusing the image;
+    their entry is not something :func:`extract_iso_file` can use.
+    """
     try:
         with open(iso_path, "rb") as handle:
             handle.seek(16 * SECTOR_SIZE)
@@ -234,7 +251,7 @@ def iso_index(iso_path: str | Path) -> dict[str, tuple[int, int]]:
                 raise BackendError(f"ISO senza directory principale: {iso_path}")
             _, extent, size, _ = root
             files: dict[str, tuple[int, int]] = {}
-            _walk_iso_directory(handle, extent, size, "", files)
+            _walk_iso_directory(handle, (extent, size), "", files, strict)
     except OSError as exc:
         raise BackendError(f"Impossibile aprire la ISO: {exc}") from exc
     return files

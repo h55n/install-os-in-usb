@@ -6,8 +6,9 @@ import os
 import subprocess
 
 import pytest
+from isoimage import build_iso
 
-from install_os_in_usb.backends import vm
+from install_os_in_usb.backends import linux_offline, vm
 from install_os_in_usb.backends.base import BackendError, InstallMode, InstallRequest
 
 
@@ -217,6 +218,11 @@ class FakeProcess:
         self.killed = True
 
 
+# The fixture below replaces the detection; the tests of the detection itself
+# put it back.
+REAL_WINDOWS_DETECTION = vm.looks_like_windows_iso
+
+
 @pytest.fixture
 def patched_vm(monkeypatch, tmp_path):
     """A backend whose external dependencies are all faked."""
@@ -230,7 +236,7 @@ def patched_vm(monkeypatch, tmp_path):
     monkeypatch.setattr(vm, "accelerator", lambda: "kvm,tcg")
     monkeypatch.setattr(vm.unmount, "release_disk", lambda device: [f"{device} liberato."])
     monkeypatch.setattr(vm.privileges, "elevate_command", lambda cmd, env=None: list(cmd))
-    monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda device: [])
+    monkeypatch.setattr(vm.esp, "check_fallback_loader", lambda device: vm.esp.BootCheck("ok"))
     monkeypatch.setattr(vm, "looks_like_windows_iso", lambda path: False)
     return vm.VmBackend()
 
@@ -764,6 +770,42 @@ def test_a_file_that_is_not_an_iso_is_not_windows(fake_iso):
     assert not vm.looks_like_windows_iso(fake_iso)
 
 
+# The second opinion: the file tree, for an image whose label says nothing.
+def test_a_windows_iso_with_an_unusual_label_is_recognised_by_its_files(tmp_path):
+    iso = build_iso(
+        tmp_path / "remastered.iso",
+        {"bootmgr": b"x", "sources/boot.wim": b"x", "sources/install.wim": b"x"},
+        label="MY_CUSTOM_BUILD",
+    )
+    assert not vm._WINDOWS_LABEL_RE.search(vm.iso_volume_label(iso).upper())
+    assert vm.looks_like_windows_iso(iso)
+
+
+def test_an_install_wim_over_4_gib_does_not_hide_a_windows_iso(tmp_path):
+    # A file over 4 GiB is stored in several extents, which the ISO reader
+    # refuses to extract.  On a current image that file is install.wim: the
+    # refusal used to be swallowed and the image taken for "not Windows".
+    iso = build_iso(
+        tmp_path / "big.iso",
+        {"sources/install.wim": b"x", "readme.txt": b"x"},
+        label="MY_CUSTOM_BUILD",
+        multi_extent=("sources/install.wim",),
+    )
+    with pytest.raises(BackendError, match="multi-extent"):
+        linux_offline.iso_index(iso)
+    assert vm.looks_like_windows_iso(iso)
+
+
+def test_a_linux_iso_with_files_is_still_not_windows(tmp_path):
+    iso = build_iso(
+        tmp_path / "debian.iso",
+        {"live/filesystem.squashfs": b"x", "boot/grub/grub.cfg": b"x",
+         "EFI/boot/bootx64.efi": b"x"},
+        label="d-live 12.8.0 gn amd64",
+    )
+    assert not vm.looks_like_windows_iso(iso)
+
+
 def test_build_command_attaches_the_answers_as_a_read_only_usb_stick(fake_iso, tmp_path):
     image = tmp_path / "answers.img"
     cmd = " ".join(vm.build_command(make_request(fake_iso), answers_image=str(image)))
@@ -801,6 +843,45 @@ def test_a_windows_iso_runs_with_the_answer_file(patched_vm, monkeypatch, fake_i
     assert any("BitLocker" in m for m in messages)
 
 
+def test_detection_by_files_and_attachment_work_together(patched_vm, monkeypatch, tmp_path):
+    # Not one of them faked: a Windows image only its file tree gives away
+    # really does end up with the answer file attached.
+    monkeypatch.setattr(vm, "looks_like_windows_iso", REAL_WINDOWS_DETECTION)
+    iso = build_iso(
+        tmp_path / "remastered.iso",
+        {"bootmgr": b"x", "sources/install.wim": b"x"},
+        label="MY_CUSTOM_BUILD",
+        multi_extent=("sources/install.wim",),
+    )
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **k: commands.append(list(command)) or FakeProcess()
+    )
+    messages: list[str] = []
+    patched_vm.run(make_request(iso), lambda p, m: messages.append(m))
+    assert "usb-storage,drive=answers,removable=on" in " ".join(commands[-1])
+    assert any("aggiungo un file di risposte" in m for m in messages)
+    assert not any("Nessun file di risposte" in m for m in messages)
+
+
+def test_the_log_says_when_no_answer_file_was_attached(patched_vm, monkeypatch, tmp_path):
+    # A Windows image this program does not recognise: its own label, files
+    # only in UDF.  It gets no answer file, and the log has to say so and say
+    # what that means, because nothing else ever will.
+    monkeypatch.setattr(vm, "looks_like_windows_iso", REAL_WINDOWS_DETECTION)
+    iso = build_iso(tmp_path / "udf-only.iso", {"README.TXT": b"x"}, label="MY_CUSTOM_BUILD")
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **k: commands.append(list(command)) or FakeProcess()
+    )
+    messages: list[str] = []
+    patched_vm.run(make_request(iso), lambda p, m: messages.append(m))
+    assert "answers" not in " ".join(commands[-1])
+    said = [m for m in messages if "Nessun file di risposte aggiunto" in m]
+    assert len(said) == 1
+    assert "BitLocker" in said[0] and "TPM emulato" in said[0]
+
+
 def test_a_linux_iso_runs_without_the_answer_file(patched_vm, monkeypatch, fake_iso):
     commands: list[list[str]] = []
     monkeypatch.setattr(
@@ -817,8 +898,9 @@ def test_the_boot_files_are_checked_after_a_successful_run(patched_vm, monkeypat
     checked: list[str] = []
     monkeypatch.setattr(
         vm.esp,
-        "ensure_fallback_loader",
-        lambda device: checked.append(device) or ["Aggiunto EFI/BOOT/BOOTX64.EFI"],
+        "check_fallback_loader",
+        lambda device: checked.append(device)
+        or vm.esp.BootCheck("repaired", ("Aggiunto EFI/BOOT/BOOTX64.EFI",)),
     )
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
     events: list[tuple[int | None, str]] = []
@@ -829,13 +911,55 @@ def test_the_boot_files_are_checked_after_a_successful_run(patched_vm, monkeypat
     assert percentages == sorted(percentages)
 
 
+@pytest.mark.parametrize("status", ["missing", "no-esp"])
+def test_closing_the_window_without_installing_is_not_reported_as_an_installation(
+    patched_vm, monkeypatch, fake_iso, status
+):
+    # Open VM mode, look around, close the window: QEMU exits with 0 exactly
+    # as it does after a finished installation.
+    monkeypatch.setattr(
+        vm.esp, "check_fallback_loader",
+        lambda device: vm.esp.BootCheck(status, ("Attenzione: niente da avviare.",)),
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    events: list[tuple[int | None, str]] = []
+    assert patched_vm.run(make_request(fake_iso), lambda p, m: events.append((p, m))) == 0
+    last = events[-1]
+    assert last[0] == 100
+    assert "non c'è un sistema avviabile" in last[1]
+    assert "pronto" not in last[1]
+
+
+def test_a_repair_is_reported_as_what_is_on_the_drive_not_as_an_installation(
+    patched_vm, monkeypatch, fake_iso
+):
+    monkeypatch.setattr(
+        vm.esp, "check_fallback_loader",
+        lambda device: vm.esp.BootCheck("repaired", ("Aggiunto EFI/BOOT/BOOTX64.EFI",)),
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    events: list[tuple[int | None, str]] = []
+    patched_vm.run(make_request(fake_iso), lambda p, m: events.append((p, m)))
+    before_the_check = next(text for percent, text in events if percent == 95)
+    assert "non può sapere se l'installazione è arrivata in fondo" in before_the_check
+    assert "se l'installazione è arrivata in fondo" in events[-1][1]
+    assert not any("Installazione completata" in text for _, text in events)
+
+
+def test_an_unchecked_drive_is_not_called_ready():
+    assert "non sono stati controllati" in vm.closing_message(vm.esp.BootCheck("failed"))
+    assert vm.esp.BootCheck("ok").bootable and vm.esp.BootCheck("repaired").bootable
+    assert not vm.esp.BootCheck("missing").bootable
+
+
 def test_the_boot_files_are_checked_only_after_the_drive_is_given_back(
     patched_vm, monkeypatch, fake_iso
 ):
     order: list[str] = []
     monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: order.append("restore") or [])
     monkeypatch.setattr(
-        vm.esp, "ensure_fallback_loader", lambda device: order.append("check") or []
+        vm.esp, "check_fallback_loader",
+        lambda device: order.append("check") or vm.esp.BootCheck("ok"),
     )
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
     patched_vm.run(make_request(fake_iso), lambda p, m: None)
@@ -844,7 +968,9 @@ def test_the_boot_files_are_checked_only_after_the_drive_is_given_back(
 
 def test_the_boot_files_are_not_checked_after_a_failure(patched_vm, monkeypatch, fake_iso):
     checked: list[str] = []
-    monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda d: checked.append(d) or [])
+    monkeypatch.setattr(
+        vm.esp, "check_fallback_loader", lambda d: checked.append(d) or vm.esp.BootCheck("ok")
+    )
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess([], returncode=1))
     with pytest.raises(BackendError):
         patched_vm.run(make_request(fake_iso), lambda p, m: None)
@@ -865,7 +991,9 @@ def test_the_boot_files_are_not_touched_if_the_drive_changed_meanwhile(
     ]
     monkeypatch.setattr(vm.disks, "list_removable_disks", lambda: listings.pop(0))
     checked: list[str] = []
-    monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda d: checked.append(d) or [])
+    monkeypatch.setattr(
+        vm.esp, "check_fallback_loader", lambda d: checked.append(d) or vm.esp.BootCheck("ok")
+    )
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
     messages: list[str] = []
     patched_vm.run(make_request(fake_iso, expected_disk=picked), lambda p, m: messages.append(m))

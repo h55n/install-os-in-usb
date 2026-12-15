@@ -115,6 +115,24 @@ class FallbackPlan:
     shim: bool | None = None
 
 
+@dataclass(frozen=True)
+class BootCheck:
+    """What was found on a drive's ESP, and what to tell the user about it.
+
+    ``status`` is ``"ok"`` (the removable path was there), ``"repaired"`` (it
+    was added), ``"missing"`` (no boot loader), ``"no-esp"`` (no EFI system
+    partition) or ``"failed"`` (the check itself could not be made).
+    """
+
+    status: str
+    lines: tuple[str, ...] = ()
+
+    @property
+    def bootable(self) -> bool:
+        """True when the drive now starts from the removable media path."""
+        return self.status in ("ok", "repaired")
+
+
 def plan_fallback(files: dict[str, str]) -> FallbackPlan:
     """Decide how to provide ``EFI/BOOT/BOOTX64.EFI``.
 
@@ -285,29 +303,34 @@ def _copy_into_place(root: str, source: str, destination: str) -> None:
         raise
 
 
-def repair_fallback(root: str) -> list[str]:
+def check_and_repair(root: str) -> BootCheck:
     """Apply :func:`plan_fallback` to the ESP mounted at ``root``."""
     files = esp_files(root)
     plan = plan_fallback(files)
     if plan.status == "ok":
-        return [
+        return BootCheck("ok", (
             "EFI/BOOT/BOOTX64.EFI presente: il disco si avvia anche su altri PC UEFI.",
             *settle_shim_fallback(root, files, plan.shim),
-        ]
+        ))
     if plan.status == "missing":
-        return [
+        return BootCheck("missing", (
             "Attenzione: sulla partizione EFI non c'è un bootloader riconosciuto. "
             "Il disco potrebbe avviarsi solo nella macchina virtuale.",
             *plan.notes,
-        ]
+        ))
     for source, destination in plan.copies:
         _copy_into_place(root, source, destination)
-    return [
+    return BootCheck("repaired", (
         f"Aggiunto EFI/BOOT/BOOTX64.EFI (copia di {plan.source}): senza, il disco si "
         "sarebbe avviato solo nella macchina virtuale.",
         *plan.notes,
         *settle_shim_fallback(root, esp_files(root), plan.shim),
-    ]
+    ))
+
+
+def repair_fallback(root: str) -> list[str]:
+    """:func:`check_and_repair`, for a caller that only wants the log lines."""
+    return list(check_and_repair(root).lines)
 
 
 # ----------------------------------------------------------------------
@@ -441,21 +464,26 @@ def mounted_esp(device: str) -> Iterator[str | None]:
     yield None
 
 
-def ensure_fallback_loader(device: str) -> list[str]:
+def check_fallback_loader(device: str) -> BootCheck:
     """Check the removable media path on ``device`` and repair it if needed.
 
-    Returns lines for the log; never raises.
+    Never raises: the result says what happened.
     """
     try:
         with mounted_esp(device) as root:
             if root is None:
-                return [
+                return BootCheck("no-esp", (
                     "Attenzione: nessuna partizione EFI trovata sul disco. Il disco "
-                    "potrebbe non avviarsi sugli altri PC."
-                ]
-            return repair_fallback(root)
+                    "potrebbe non avviarsi sugli altri PC.",
+                ))
+            return check_and_repair(root)
     except (OSError, subprocess.SubprocessError, BackendError) as exc:
-        return [
+        return BootCheck("failed", (
             f"Attenzione: controllo dei file di avvio non riuscito ({exc}). Se il disco "
-            "non si avvia su un altro PC, sceglilo dal menu di avvio del firmware."
-        ]
+            "non si avvia su un altro PC, sceglilo dal menu di avvio del firmware.",
+        ))
+
+
+def ensure_fallback_loader(device: str) -> list[str]:
+    """:func:`check_fallback_loader`, for a caller that only wants the log lines."""
+    return list(check_fallback_loader(device).lines)

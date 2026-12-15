@@ -17,12 +17,23 @@
 #
 # Usage:
 #   packaging/linux/appimage/build-appimage.sh [OUTPUT_DIR]
+#   packaging/linux/appimage/build-appimage.sh --repack APPDIR [OUTPUT_FILE]
 #
 #   OUTPUT_DIR  where the AppImage is written; default: dist/ in the repository
 #   WORK_DIR    (environment) downloads, pip cache and AppDir; default:
 #               build/appimage in the repository. It must be on a Linux
 #               filesystem that keeps permissions and symlinks, so under WSL
 #               not on /mnt/c.
+#
+#   --repack    builds nothing: packs APPDIR as it is, with the same pinned
+#               appimagetool and runtime. APPDIR is the squashfs-root folder
+#               that "<the AppImage> --appimage-extract" unpacks, after you
+#               changed what you wanted in it. This is how the bundled Qt
+#               libraries are replaced, a right the LGPL gives whoever
+#               receives the AppImage (see THIRD-PARTY-LICENSES.md).
+#               OUTPUT_FILE defaults to
+#               install-os-in-usb-repacked-x86_64.AppImage in the current
+#               folder.
 #
 # Needs x86_64 Linux with bash, curl, sha256sum, tar, zstd and file
 # (appimagetool refuses to start without it), and network access. CI builds on
@@ -80,7 +91,18 @@ die() {
 
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] \
     || die "the AppImage can only be built on x86_64 Linux"
-for tool in curl sha256sum tar zstd file; do
+
+repack=
+tools="curl sha256sum tar zstd file"
+if [ "${1:-}" = --repack ]; then
+    [ $# -ge 2 ] && [ $# -le 3 ] && [ -n "$2" ] \
+        || die "usage: $(basename -- "$0") --repack APPDIR [OUTPUT_FILE]"
+    repack=$2
+    shift 2
+    # Nothing is unpacked or built, so the archive tools are not needed.
+    tools="curl sha256sum file"
+fi
+for tool in $tools; do
     command -v "$tool" >/dev/null || die "$tool is needed but was not found on PATH"
 done
 
@@ -89,9 +111,6 @@ repo=$(cd -- "$script_dir/../../.." && pwd)
 linux_dir="$repo/packaging/linux"
 resources="$repo/src/install_os_in_usb/resources"
 
-output_dir=${1:-$repo/dist}
-mkdir -p -- "$output_dir"
-output_dir=$(cd -- "$output_dir" && pwd)
 work=${WORK_DIR:-$repo/build/appimage}
 mkdir -p -- "$work/downloads"
 work=$(cd -- "$work" && pwd)
@@ -117,14 +136,62 @@ python_tgz="$downloads/cpython-$PYTHON_VERSION+$PYTHON_RELEASE-install_only_stri
 python_full="$downloads/cpython-$PYTHON_VERSION+$PYTHON_RELEASE-full.tar.zst"
 appimagetool="$downloads/appimagetool-$APPIMAGETOOL_VERSION-x86_64.AppImage"
 runtime="$downloads/runtime-$RUNTIME_RELEASE-x86_64"
+
+fetch_packer() {
+    fetch "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage" \
+        "$APPIMAGETOOL_SHA256" "$appimagetool"
+    fetch "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_RELEASE/runtime-x86_64" \
+        "$RUNTIME_SHA256" "$runtime"
+}
+
+# pack APPDIR OUTPUT [VERSION]: turn the folder into an AppImage. With a
+# VERSION, appimagetool also writes it into the folder's desktop entry.
+pack() {
+    local from=$1 to=$2 version=${3:-}
+    local tool_dir="$work/appimagetool"
+    local -a settings=(ARCH=x86_64)
+    [ -z "$version" ] || settings+=("VERSION=$version")
+    echo "Packing the AppImage"
+    rm -rf -- "$tool_dir"
+    mkdir -p -- "$tool_dir"
+    chmod +x "$appimagetool"
+    # Unpacked rather than run directly: CI runners and containers have no FUSE.
+    (cd "$tool_dir" && "$appimagetool" --appimage-extract >/dev/null)
+    rm -f -- "$to"
+    # appimagetool validates the desktop entry with its bundled
+    # desktop-file-validate. Its AppStream check only looks for the legacy
+    # <id>.appdata.xml file name, so with our <id>.metainfo.xml it would just
+    # warn that the metadata is missing: the check is switched off explicitly
+    # instead.
+    env "${settings[@]}" "$tool_dir/squashfs-root/AppRun" \
+        --no-appstream --runtime-file "$runtime" "$from" "$to"
+    echo "Built $to ($(du -h -- "$to" | cut -f1))"
+}
+
+if [ -n "$repack" ]; then
+    [ -d "$repack" ] || die "$repack is not a folder"
+    repack=$(cd -- "$repack" && pwd)
+    [ -f "$repack/AppRun" ] && [ -d "$repack/usr" ] \
+        || die "$repack is not an unpacked AppImage: it has no AppRun or no usr folder"
+    output=${1:-install-os-in-usb-repacked-x86_64.AppImage}
+    mkdir -p -- "$(dirname -- "$output")"
+    output="$(cd -- "$(dirname -- "$output")" && pwd)/$(basename -- "$output")"
+    fetch_packer
+    # No VERSION: the desktop entry in the folder already says which version
+    # of the program this is.
+    pack "$repack" "$output"
+    exit 0
+fi
+
+output_dir=${1:-$repo/dist}
+mkdir -p -- "$output_dir"
+output_dir=$(cd -- "$output_dir" && pwd)
+
 fetch "https://github.com/astral-sh/python-build-standalone/releases/download/$PYTHON_RELEASE/cpython-$PYTHON_VERSION%2B$PYTHON_RELEASE-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz" \
     "$PYTHON_SHA256" "$python_tgz"
 fetch "https://github.com/astral-sh/python-build-standalone/releases/download/$PYTHON_RELEASE/cpython-$PYTHON_VERSION%2B$PYTHON_RELEASE-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst" \
     "$PYTHON_FULL_SHA256" "$python_full"
-fetch "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage" \
-    "$APPIMAGETOOL_SHA256" "$appimagetool"
-fetch "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_RELEASE/runtime-x86_64" \
-    "$RUNTIME_SHA256" "$runtime"
+fetch_packer
 
 echo "Preparing the AppDir in $appdir"
 rm -rf -- "$appdir"
@@ -240,20 +307,4 @@ install -Dm644 "$repo/licenses/LGPL-3.0.txt" "$doc/LGPL-3.0.txt"
 install -d "$doc/python"
 install -m644 "$py_licenses"/* "$doc/python/"
 
-echo "Packing the AppImage"
-tool_dir="$work/appimagetool"
-rm -rf -- "$tool_dir"
-mkdir -p -- "$tool_dir"
-chmod +x "$appimagetool"
-# Unpacked rather than run directly: CI runners and containers have no FUSE.
-(cd "$tool_dir" && "$appimagetool" --appimage-extract >/dev/null)
-output="$output_dir/install-os-in-usb-$version-x86_64.AppImage"
-rm -f -- "$output"
-# appimagetool validates the desktop entry with its bundled
-# desktop-file-validate. Its AppStream check only looks for the legacy
-# <id>.appdata.xml file name, so with our <id>.metainfo.xml it would just warn
-# that the metadata is missing: the check is switched off explicitly instead.
-ARCH=x86_64 VERSION="$version" "$tool_dir/squashfs-root/AppRun" \
-    --no-appstream --runtime-file "$runtime" "$appdir" "$output"
-
-echo "Built $output ($(du -h -- "$output" | cut -f1))"
+pack "$appdir" "$output_dir/install-os-in-usb-$version-x86_64.AppImage" "$version"

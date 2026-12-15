@@ -45,8 +45,18 @@ ordinary, separate files. Replace them and start the program again.
 ./install-os-in-usb-<version>-x86_64.AppImage --appimage-extract
 # replace what you want under squashfs-root/usr/python/lib/python3.*/
 #   site-packages/PySide6/Qt/lib/
-packaging/linux/appimage/build-appimage.sh      # repacks with the pinned appimagetool
+git clone https://github.com/hackinglabs-stack/install-os-in-usb
+install-os-in-usb/packaging/linux/appimage/build-appimage.sh --repack squashfs-root
 ```
+
+`--repack` packs the folder exactly as you left it and writes
+`install-os-in-usb-repacked-x86_64.AppImage`. It uses the appimagetool and the
+AppImage runtime the releases are built with: the script downloads both and
+checks them against the checksums pinned at its top. Mind the option: without
+it the same script builds a new AppImage from the sources and never looks at
+your folder. Nothing but appimagetool is involved, so the tool alone does the
+same job:
+`ARCH=x86_64 appimagetool --no-appstream --runtime-file runtime-x86_64 squashfs-root new.AppImage`.
 
 The script that builds the AppImage, including the exact pinned versions and
 checksums of everything it fetches, is in this repository under

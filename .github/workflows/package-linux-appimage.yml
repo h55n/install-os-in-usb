@@ -95,6 +95,31 @@ jobs:
           "./$PACKAGE" --appimage-extract-and-run --self-test
           sudo -E "./$PACKAGE" --appimage-extract-and-run --self-test
 
+      # THIRD-PARTY-LICENSES.md tells whoever receives the AppImage how to
+      # replace the Qt libraries in it, which the LGPL entitles them to. This
+      # is that recipe, run on every build so it cannot stop working
+      # unnoticed: unpack, change something, repack, and the new image must
+      # carry the change and still start.
+      - name: Repack a modified AppImage, as the licence notice describes
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          work=$(mktemp -d)
+          (cd "$work" && "$GITHUB_WORKSPACE/$PACKAGE" --appimage-extract >/dev/null)
+          echo "changed before repacking" > "$work/squashfs-root/usr/share/doc/install-os-in-usb/CHANGED"
+          bash packaging/linux/appimage/build-appimage.sh --repack "$work/squashfs-root" "$work/repacked.AppImage"
+          (cd "$work" && rm -rf squashfs-root && ./repacked.AppImage --appimage-extract >/dev/null)
+          if [ "$(cat "$work/squashfs-root/usr/share/doc/install-os-in-usb/CHANGED")" != "changed before repacking" ]; then
+            echo "::error::the repacked AppImage does not carry the change made to the unpacked folder"
+            exit 1
+          fi
+          printed=$("$work/repacked.AppImage" --appimage-extract-and-run --version)
+          if [ "$printed" != "install-os-in-usb $PACKAGE_VERSION" ]; then
+            echo "::error::the repacked AppImage printed '$printed' for --version"
+            exit 1
+          fi
+          "$work/repacked.AppImage" --appimage-extract-and-run --self-test
+
       - uses: actions/upload-artifact@v4
         with:
           name: appimage

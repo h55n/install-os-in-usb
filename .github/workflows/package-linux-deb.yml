@@ -1,0 +1,249 @@
+name: Linux .deb package
+
+# Builds install-os-in-usb_<version>_all.deb, checks it with lintian, installs
+# it on every distribution it targets and runs the installed program there.
+# The unit tests run from the source tree, so they cannot see a module, a
+# dependency or a file the package forgot; only the installed package can.
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "packaging/**"
+      - "pyproject.toml"
+      - ".github/workflows/package-linux-deb.yml"
+  workflow_dispatch:
+  # A published release gets the tested package attached to it.
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build the .deb
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read the package version
+        id: version
+        run: |
+          version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The same check as publish.yml: a v0.4.0 release must not get a .deb
+      # that calls itself 0.3.0, or the other way round.
+      - name: Check the tag matches the package version
+        if: github.event_name == 'release'
+        run: |
+          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
+          tag="${GITHUB_REF_NAME#v}"
+          echo "tag=$tag package=$package_version"
+          if [ "$tag" != "$package_version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $package_version"
+            exit 1
+          fi
+
+      # The commit date rather than the build time dates the changelog entry
+      # and the files, so two builds of the same commit carry the same dates.
+      - name: Build
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          python packaging/linux/deb/build_deb.py --output dist
+
+      - name: Show what is in the package
+        run: |
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error
+
+  lintian:
+    name: Lintian
+    needs: build
+    runs-on: ubuntu-24.04
+    # Debian's own lintian, from the Debian release the package targets.
+    container: debian:trixie
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+
+      - name: Install lintian
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends lintian
+
+      # Errors fail the job. Warnings do not, but they are listed in the job
+      # summary and as annotations, so they stay in sight.
+      - name: Run lintian
+        run: |
+          status=0
+          lintian --display-info --fail-on error dist/*.deb > lintian.txt 2>&1 || status=$?
+          cat lintian.txt
+          {
+            echo "### lintian"
+            echo '```'
+            cat lintian.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^(E|W): ' lintian.txt | while IFS= read -r line; do
+            case "$line" in
+              E:*) level=error ;;
+              *) level=warning ;;
+            esac
+            echo "::$level title=lintian::$line"
+          done || true
+          exit "$status"
+
+  install:
+    name: Install and run on ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # The releases the package targets. Ubuntu 24.04 is not one of them:
+        # it has no PySide6 packages, so the dependencies cannot be met there.
+        image: ["debian:trixie", "ubuntu:26.04"]
+    container: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+
+      # A clean container and no recommended packages: if the program starts
+      # here, the Depends field alone is enough to run it.
+      - name: Install the package
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends "./dist/install-os-in-usb_${VERSION}_all.deb"
+          dpkg -L install-os-in-usb > installed-files.txt
+
+      # First, before the program runs: as root it would write the caches
+      # itself and hide a postinst that did not.
+      - name: Check postinst byte-compiled every module
+        run: |
+          python3 - <<'PY'
+          import importlib.util
+          import pathlib
+          import sys
+
+          root = pathlib.Path("/usr/lib/python3/dist-packages/install_os_in_usb")
+          sources = sorted(root.rglob("*.py"))
+          missing = [
+              str(source)
+              for source in sources
+              if not pathlib.Path(importlib.util.cache_from_source(str(source))).exists()
+          ]
+          print(f"{len(sources) - len(missing)}/{len(sources)} modules byte-compiled")
+          if not sources or missing:
+              print("::error::not byte-compiled: " + (", ".join(missing) or "no modules"))
+              sys.exit(1)
+          PY
+
+      # The self-test only counts what each mode finds. Here anything missing
+      # fails the job, so a dependency dropped from control.in is caught. No
+      # container has KVM, whatever is installed, and Windows offline mode is
+      # not for a Linux host.
+      - name: Check every mode finds what it needs
+        run: |
+          python3 - <<'PY'
+          import shutil
+          import sys
+
+          from install_os_in_usb.backends import registry
+          from install_os_in_usb.backends.base import InstallMode
+
+          missing = [
+              f"{mode.value}: {requirement.name} ({requirement.detail})"
+              for mode in (InstallMode.VM, InstallMode.LINUX_OFFLINE)
+              for requirement in registry.missing_requirements(mode)
+              if requirement.name != "Accelerazione hardware"
+          ]
+          if shutil.which("pkexec") is None:
+              missing.append("pkexec")
+          print("\n".join(missing) or "nothing missing")
+          if missing:
+              print("::error::missing after installation: " + "; ".join(missing))
+              sys.exit(1)
+          PY
+          # QEMU's window: without the GTK display the guest's installer is
+          # invisible.
+          qemu-system-x86_64 -display help | tee displays.txt
+          grep -qx gtk displays.txt
+
+      - name: Check the version
+        run: |
+          output=$(install-os-in-usb --version)
+          echo "$output"
+          if [ "$output" != "install-os-in-usb $VERSION" ]; then
+            echo "::error::expected 'install-os-in-usb $VERSION', got '$output'"
+            exit 1
+          fi
+
+      - name: Run the self-test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: install-os-in-usb --self-test
+
+      # The caches written after installation are not in dpkg's file list;
+      # prerm has to remove them, or the module directory survives a purge.
+      - name: Purge and check nothing is left
+        run: |
+          apt-get purge -y install-os-in-usb
+          left=""
+          while IFS= read -r path; do
+            if [ -e "$path" ] && [ ! -d "$path" ]; then
+              left="$left $path"
+            fi
+          done < installed-files.txt
+          if [ -e /usr/lib/python3/dist-packages/install_os_in_usb ]; then
+            left="$left $(find /usr/lib/python3/dist-packages/install_os_in_usb | tr '\n' ' ')"
+          fi
+          if [ -n "$left" ]; then
+            echo "::error::left behind after purge:$left"
+            exit 1
+          fi
+          echo "nothing left behind"
+
+  attach:
+    name: Attach to the release
+    needs: [build, lintian, install]
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    permissions:
+      # The only job that writes: it adds a file to the release.
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+
+      - name: Upload the .deb to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: gh release upload "$GITHUB_REF_NAME" "dist/install-os-in-usb_${VERSION}_all.deb" --clobber

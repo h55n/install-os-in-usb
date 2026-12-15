@@ -1,0 +1,67 @@
+# Template of DEBIAN/control, filled in by build_deb.py.
+#
+# Lines starting with "#" are dropped before the file goes into the package,
+# so comments may sit inside a field. @VERSION@ and @INSTALLED_SIZE@ are
+# replaced at build time; the folded Depends and Recommends are joined on one
+# line.
+Package: install-os-in-usb
+Version: @VERSION@
+Architecture: all
+Maintainer: Hacking Labs APS <info@hackinglabs.it>
+Installed-Size: @INSTALLED_SIZE@
+# The interface needs PySide6 6.6 or later, as pyproject.toml says. Debian 13
+# and Ubuntu 26.04 LTS have it; Ubuntu 24.04 has no PySide6 packages at all,
+# which is why the .deb starts from those releases (the AppImage covers older
+# ones). The xcb and offscreen Qt platform plugins ship in libqt6gui6, which
+# python3-pyside6.qtgui already depends on.
+#
+# util-linux (wipefs, blkid, lsblk) and coreutils (chroot) are not listed:
+# they are Essential, so always installed, and lintian rejects an unversioned
+# dependency on an Essential package.
+Depends:
+ python3 (>= 3.11),
+ python3-pyside6.qtcore (>= 6.6),
+ python3-pyside6.qtgui (>= 6.6),
+ python3-pyside6.qtwidgets (>= 6.6),
+# Virtual machine mode: QEMU and its UEFI firmware. qemu-system-gui holds
+# QEMU's window (GTK and SDL); qemu-system-x86 only recommends it, and without
+# it QEMU falls back to a VNC server nobody is looking at, so the guest's
+# installer cannot be seen or finished.
+ qemu-system-x86,
+ qemu-system-gui,
+ ovmf,
+# Offline Debian/Ubuntu mode: partitioning, file systems, copying the live
+# system, waiting for device nodes, mounting.
+ squashfs-tools,
+ parted,
+ dosfstools,
+ e2fsprogs,
+ udev,
+ mount,
+# The graphical password prompt before a disk is written; policykit-1 is the
+# name the same program had before Debian 12.
+ pkexec | policykit-1
+# The TPM 2.0 emulator Windows 11 wants in virtual machine mode. Without it
+# the program still works and applies the registry workaround instead.
+Recommends:
+ swtpm,
+ swtpm-tools,
+# After virtual machine mode the drive's EFI partition is mounted through
+# udisks to add the fallback boot loader, so the drive also starts on other
+# PCs. Every desktop has udisks2; without it that check is skipped with a
+# warning in the log.
+ udisks2
+Section: admin
+Priority: optional
+Homepage: https://github.com/hackinglabs-stack/install-os-in-usb
+Description: install Windows or Linux on an external USB drive
+ Install OS in USB installs a complete operating system on an external USB
+ drive, so the drive can be carried around and started on another PC. It is
+ not a tool for writing a bootable installer stick: the result is an
+ installed system.
+ .
+ The ISO's own installer can run in a QEMU virtual machine with the drive
+ attached, or, for Debian and Ubuntu ISOs, the system can be copied straight
+ onto the drive with the user account created for you.
+ .
+ The selected drive is erased completely.

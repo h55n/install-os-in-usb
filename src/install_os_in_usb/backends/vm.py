@@ -458,9 +458,15 @@ class VmBackend:
             return self._run(request, progress)
         finally:
             # Also covers the early returns on cancel and any error raised
-            # between taking the drive and starting QEMU.
-            self._restore_disk(progress)
-            self._cleanup()
+            # between taking the drive and starting QEMU.  Nested so that
+            # neither can stop the other: _restore_disk() calls the caller's
+            # progress callback, and one that raises must not leave swtpm
+            # running and the work directory - firmware variables, answer
+            # file - behind for the life of the program.
+            try:
+                self._restore_disk(progress)
+            finally:
+                self._cleanup()
 
     def _restore_disk(self, progress: ProgressCallback) -> None:
         """Give back a drive taken by release_disk(); a no-op the second time.

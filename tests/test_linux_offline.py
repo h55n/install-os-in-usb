@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -622,6 +623,26 @@ def test_privilege_requirement_says_how_to_get_root(unprivileged_linux, from_app
 # ----------------------------------------------------------------------
 # The backend, with every command wrapper faked
 # ----------------------------------------------------------------------
+# The lines of "grub-install --help" that matter, as Debian 13 prints them.
+DEBIAN_GRUB_INSTALL_HELP = """\
+Usage: grub-install [OPTION...] [OPTION] [INSTALL_DEVICE]
+      --removable            the installation device is removable. This option
+                             is only available on EFI.
+      --no-uefi-secure-boot  do not install an image usable with UEFI Secure
+                             Boot, even if the system was currently started
+                             using it. This option is only available on EFI.
+      --uefi-secure-boot     install an image usable with UEFI Secure Boot.
+                             This option is only available on EFI and if the
+                             grub-efi-amd64-signed package is installed.
+"""
+# Upstream GRUB has neither option.
+UPSTREAM_GRUB_INSTALL_HELP = """\
+Usage: grub-install [OPTION...] [OPTION] [INSTALL_DEVICE]
+      --removable            the installation device is removable. This option
+                             is only available on EFI.
+"""
+
+
 class FakeProcess:
     """A stand-in for a child process, with no process involved."""
 
@@ -654,6 +675,20 @@ class FakeProcess:
 
     def kill(self):
         self.killed = True
+
+
+def fake_grub_install(argv) -> None:
+    """Leave on the ESP what ``chroot <root> grub-install ...`` leaves there.
+
+    The removable loader and, on some versions, shim's fallback.  With
+    Secure Boot ``BOOTX64.EFI`` is shim, with the GRUB it starts beside it.
+    """
+    boot = os.path.join(argv[1], "boot", "efi", "EFI", "BOOT")
+    os.makedirs(boot, exist_ok=True)
+    signed = ("grubx64.efi",) if "--uefi-secure-boot" in argv else ()
+    for name in ("BOOTX64.EFI", "fbx64.efi", *signed):
+        with open(os.path.join(boot, name), "wb") as handle:
+            handle.write(b"efi")
 
 
 @pytest.fixture
@@ -698,19 +733,15 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
     backend = LinuxOfflineBackend()
 
     written: dict[str, str] = {}
+    grub_help = {"text": DEBIAN_GRUB_INSTALL_HELP}
 
     def run_command(argv, stdin=None, forward=None):
+        if "--help" in argv:
+            # The question "do you know --uefi-secure-boot?", not a step.
+            return grub_help["text"]
         commands.append((tuple(argv), stdin))
         if "grub-install" in argv:
-            # What grub-install leaves on the ESP: the removable loader, and
-            # on some versions shim's fallback, which has to go.
-            boot = os.path.join(argv[1], "boot", "efi", "EFI", "BOOT")
-            os.makedirs(boot, exist_ok=True)
-            # With Secure Boot BOOTX64.EFI is shim, with the GRUB it starts beside it.
-            signed = ("grubx64.efi",) if "--uefi-secure-boot" in argv else ()
-            for name in ("BOOTX64.EFI", "fbx64.efi", *signed):
-                with open(os.path.join(boot, name), "wb") as handle:
-                    handle.write(b"efi")
+            fake_grub_install(argv)
 
     def write_file(path, content):
         written[path] = content
@@ -750,6 +781,7 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
         "unmounted": unmounted,
         "restored": restored,
         "expanded": expanded,
+        "grub_help": grub_help,
     }
 
 
@@ -1006,6 +1038,50 @@ def test_run_command_forwarding_still_reports_a_failure(monkeypatch):
     monkeypatch.setattr(linux_offline.subprocess, "Popen", lambda *a, **k: process)
     with pytest.raises(BackendError, match="disk not found"):
         backend._run_command(["grub-install"], forward=lambda p, m: None)
+
+
+# Real child processes: a fake has no pipe to break.
+STDIN_BIGGER_THAN_A_PIPE = "x" * (1024 * 1024)
+
+
+def test_a_child_that_leaves_without_reading_its_input_is_a_backend_error():
+    backend = LinuxOfflineBackend()
+    child = [sys.executable, "-c",
+             "import sys; sys.stdin.close(); print('partizione piena'); sys.exit(3)"]
+    forwarded: list[str] = []
+    # Not BrokenPipeError (OSError on Windows): the child's own exit code and
+    # words are the error, as with communicate().
+    with pytest.raises(BackendError, match="codice 3") as caught:
+        backend._run_command(
+            child, stdin=STDIN_BIGGER_THAN_A_PIPE, forward=lambda p, m: forwarded.append(m)
+        )
+    assert "partizione piena" in str(caught.value)
+    assert forwarded == ["partizione piena"]
+
+
+def test_input_and_output_both_bigger_than_a_pipe_do_not_block():
+    # Written first and read afterwards, this child would fill its output
+    # pipe while the parent was still blocked writing its input.
+    backend = LinuxOfflineBackend()
+    child = [sys.executable, "-c",
+             "import sys\n"
+             "for n in range(20000): print('riga', n, 'x' * 40)\n"
+             "sys.stdout.flush()\n"
+             "print('letti', len(sys.stdin.read()))\n"]
+    forwarded: list[str] = []
+    output = backend._run_command(
+        child, stdin=STDIN_BIGGER_THAN_A_PIPE, forward=lambda p, m: forwarded.append(m)
+    )
+    assert forwarded[-1] == f"letti {len(STDIN_BIGGER_THAN_A_PIPE)}"
+    assert len(forwarded) == 20001
+    assert output.splitlines()[-1] == forwarded[-1]
+
+
+def test_run_command_returns_the_output(monkeypatch):
+    backend = LinuxOfflineBackend()
+    process = FakeProcess(output=DEBIAN_GRUB_INSTALL_HELP)
+    monkeypatch.setattr(linux_offline.subprocess, "Popen", lambda *a, **k: process)
+    assert backend._run_command(["grub-install", "--help"]) == DEBIAN_GRUB_INSTALL_HELP
 
 
 def test_expand_squashfs_reports_a_failure(monkeypatch):
@@ -1484,6 +1560,60 @@ def test_run_uses_secure_boot_when_the_image_is_signed(orchestration, monkeypatc
     grub = next(c for c, _ in orchestration["commands"] if "grub-install" in c)
     assert "--uefi-secure-boot" in grub
     assert any("con Secure Boot" in text for _, text in events)
+
+
+def test_grub_install_has_reads_the_help_text():
+    assert linux_offline.grub_install_has(DEBIAN_GRUB_INSTALL_HELP)
+    assert not linux_offline.grub_install_has(UPSTREAM_GRUB_INSTALL_HELP)
+    # "--no-uefi-secure-boot" alone is not the option.
+    only_the_negation = "      --no-uefi-secure-boot  do not install a signed image\n"
+    assert not linux_offline.grub_install_has(only_the_negation)
+    assert not linux_offline.grub_install_has("")
+
+
+def test_a_grub_install_without_the_secure_boot_option_is_not_given_it(
+    orchestration, monkeypatch
+):
+    # Signed shim and GRUB in the image, an upstream grub-install: passing
+    # --uefi-secure-boot would end in "unrecognized option" at 85%, on a
+    # drive that is already erased and filled.
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    orchestration["grub_help"]["text"] = UPSTREAM_GRUB_INSTALL_HELP
+    code, events = run_collecting(orchestration)
+    assert code == 0
+    grub = next(c for c, _ in orchestration["commands"] if "grub-install" in c)
+    assert "--uefi-secure-boot" not in grub
+    assert any("non ha l'opzione --uefi-secure-boot" in text for _, text in events)
+    assert 100 in [percent for percent, _ in events]
+
+
+def test_a_grub_install_that_cannot_be_asked_is_run_without_the_option(
+    orchestration, monkeypatch
+):
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    backend = orchestration["backend"]
+    faked = backend._run_command
+
+    def run_command(argv, stdin=None, forward=None):
+        if "--help" in argv:
+            raise BackendError("Il comando chroot grub-install --help è fallito (codice 64).")
+        return faked(argv, stdin, forward)
+
+    monkeypatch.setattr(backend, "_run_command", run_command)
+    code, events = run_collecting(orchestration)
+    assert code == 0
+    grub = next(c for c, _ in orchestration["commands"] if "grub-install" in c)
+    assert "--uefi-secure-boot" not in grub
+    assert any("grub-install --help non ha risposto" in text for _, text in events)
+
+
+def test_the_image_is_not_asked_about_secure_boot_when_it_has_no_signed_loader(
+    orchestration, monkeypatch
+):
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: False)
+    orchestration["grub_help"]["text"] = None  # would break the run if it were used
+    code, _ = run_collecting(orchestration)
+    assert code == 0
 
 
 def test_run_says_when_secure_boot_is_not_possible(orchestration, monkeypatch):

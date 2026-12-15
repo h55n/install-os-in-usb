@@ -46,9 +46,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from install_os_in_usb.backends.base import (
     BackendError,
@@ -424,6 +426,20 @@ def secure_boot_available(root: str) -> bool:
     return bool(shim) and os.path.isfile(os.path.join(root, SIGNED_GRUB))
 
 
+SECURE_BOOT_OPTION = "--uefi-secure-boot"
+
+
+def grub_install_has(help_text: str, option: str = SECURE_BOOT_OPTION) -> bool:
+    """True when the output of ``grub-install --help`` lists ``option``.
+
+    ``--uefi-secure-boot`` is a Debian and Ubuntu addition, not upstream
+    GRUB.  A derivative that ships the signed shim and GRUB with an upstream
+    ``grub-install`` would answer "unrecognized option" - at 85%, on a drive
+    already erased, partitioned and filled.
+    """
+    return re.search(rf"(?<![\w-]){re.escape(option)}(?![\w-])", help_text) is not None
+
+
 def bootloader_commands(root: str, secure_boot: bool = False) -> list[ChrootCommand]:
     """Install a UEFI GRUB that boots on machines the drive has never seen.
 
@@ -445,7 +461,7 @@ def bootloader_commands(root: str, secure_boot: bool = False) -> list[ChrootComm
         "--removable",
     ]
     if secure_boot:
-        grub_install.append("--uefi-secure-boot")
+        grub_install.append(SECURE_BOOT_OPTION)
     return [
         chroot_command(root, ["debconf-set-selections"], stdin=GRUB_DEBCONF),
         chroot_command(root, grub_install),
@@ -688,6 +704,21 @@ def create_workdir(iso_path: str | Path, required_bytes: int) -> str:
     )
 
 
+def _feed_stdin(pipe: IO[str], text: str) -> None:
+    """Write ``text`` to a child's standard input and close it.
+
+    A child that exits without reading it all breaks the pipe.  That is the
+    child's failure to report, through its exit code and its output - not a
+    traceback from here, on a drive that is already erased.  ``communicate()``
+    ignores the same errors for the same reason (on Windows the write fails
+    with ``EINVAL`` rather than ``EPIPE``, hence ``OSError``).
+    """
+    with contextlib.suppress(OSError):
+        pipe.write(text)
+    with contextlib.suppress(OSError):
+        pipe.close()
+
+
 class _Cancelled(Exception):
     """Internal signal: the user asked to stop the installation."""
 
@@ -844,8 +875,8 @@ class LinuxOfflineBackend:
         argv: Sequence[str],
         stdin: str | None = None,
         forward: ProgressCallback | None = None,
-    ) -> None:
-        """Run one command and raise :class:`BackendError` if it fails.
+    ) -> str:
+        """Run one command, return its output, raise :class:`BackendError` if it fails.
 
         With ``forward`` every output line also goes to that callback as it
         arrives, for the slow steps that would otherwise sit silent.
@@ -876,15 +907,24 @@ class LinuxOfflineBackend:
                 f"Il comando {' '.join(argv)} è fallito (codice {process.returncode})."
                 + (f"\n{detail}" if detail else "")
             )
+        return output or ""
 
     @staticmethod
     def _stream_output(
         process: subprocess.Popen[str], stdin: str | None, forward: ProgressCallback
     ) -> str:
-        """Send ``stdin``, then pass each output line on and return them all."""
+        """Send ``stdin``, pass each output line on as it arrives, return them all.
+
+        The input is written from a thread of its own, as ``communicate()``
+        does it: written first and read afterwards, a child that fills its
+        output pipe before it has read its input would block for ever.
+        """
+        writer = None
         if stdin is not None and process.stdin is not None:
-            process.stdin.write(stdin)
-            process.stdin.close()
+            writer = threading.Thread(
+                target=_feed_stdin, args=(process.stdin, stdin), daemon=True
+            )
+            writer.start()
         lines: list[str] = []
         assert process.stdout is not None
         for raw_line in process.stdout:
@@ -893,6 +933,8 @@ class LinuxOfflineBackend:
             if line:
                 forward(None, line)
         process.wait()
+        if writer is not None:
+            writer.join()
         return "\n".join(lines)
 
     def _expand_squashfs(self, squashfs: str, root: str, progress: ProgressCallback) -> None:
@@ -1035,20 +1077,46 @@ class LinuxOfflineBackend:
             except OSError as exc:
                 raise BackendError(f"Impossibile rimuovere {dbus_machine_id}: {exc}") from exc
 
-        secure_boot = secure_boot_available(root)
-        progress(
-            85,
-            "Installazione del bootloader UEFI (--removable, con Secure Boot)…"
-            if secure_boot
-            else "Installazione del bootloader UEFI (--removable, senza Secure Boot: "
-            "nel sistema mancano shim e GRUB firmati)…",
-        )
-        for command in bootloader_commands(root, secure_boot):
+        self._install_bootloader(root, progress)
+
+    def _install_bootloader(self, root: str, progress: ProgressCallback) -> None:
+        """Run grub-install the way this system's grub-install can be run."""
+        signed = secure_boot_available(root)
+        explicit = signed and self._grub_install_has_secure_boot(root, progress)
+        if explicit:
+            step = "Installazione del bootloader UEFI (--removable, con Secure Boot)…"
+        elif signed:
+            step = (
+                "Installazione del bootloader UEFI (--removable; il grub-install di "
+                f"questo sistema non ha l'opzione {SECURE_BOOT_OPTION}, quindi sceglie da "
+                "solo se usare shim e GRUB firmati)…"
+            )
+        else:
+            step = (
+                "Installazione del bootloader UEFI (--removable, senza Secure Boot: "
+                "nel sistema mancano shim e GRUB firmati)…"
+            )
+        progress(85, step)
+        for command in bootloader_commands(root, explicit):
             self._run_command(command.argv, command.stdin, forward=progress)
 
         esp_root = os.path.join(root, ESP_MOUNT.lstrip("/"))
         progress(92, "Controllo dell'avvio su altri PC…")
-        self._check_removable_loader(esp_root, progress, shim=secure_boot)
+        # Asked for explicitly, BOOTX64.EFI is shim; with no signed binaries
+        # it cannot be; left to grub-install's own default, nobody can say.
+        shim = True if explicit else None if signed else False
+        self._check_removable_loader(esp_root, progress, shim=shim)
+
+    def _grub_install_has_secure_boot(self, root: str, progress: ProgressCallback) -> bool:
+        """Ask the extracted system's grub-install whether it knows the option."""
+        try:
+            help_text = self._run_command(chroot_command(root, ["grub-install", "--help"]).argv)
+        except BackendError as exc:
+            # No answer is not a reason to stop: without the option
+            # grub-install still runs, and still fails loudly if it must.
+            progress(None, f"grub-install --help non ha risposto ({exc}): proseguo senza.")
+            return False
+        return grub_install_has(help_text or "")
 
     def _check_removable_loader(
         self, esp_root: str, progress: ProgressCallback, shim: bool | None = None

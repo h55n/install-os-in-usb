@@ -581,6 +581,35 @@ def test_the_disk_is_restored_even_when_qemu_fails(patched_vm, monkeypatch, fake
     assert restored == ["/dev/sdz"]
 
 
+def test_cleanup_still_runs_when_the_progress_callback_raises_while_restoring(
+    patched_vm, monkeypatch, fake_iso
+):
+    # _restore_disk() reports through the caller's callback, a GUI callback
+    # crossing a thread boundary.  If it raises, swtpm and the work directory
+    # (firmware variables, answer file) must still be cleaned up.
+    monkeypatch.setattr(
+        vm.unmount, "restore_disk", lambda device: [f"Disco {device} rimesso online."]
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    cleaned: list[str | None] = []
+    cleanup = patched_vm._cleanup
+
+    def recording_cleanup():
+        cleaned.append(patched_vm._workdir)
+        cleanup()
+
+    monkeypatch.setattr(patched_vm, "_cleanup", recording_cleanup)
+
+    def progress(percent, message):
+        if "rimesso online" in message:
+            raise RuntimeError("la finestra è stata chiusa")
+
+    with pytest.raises(RuntimeError, match="finestra"):
+        patched_vm.run(make_request(fake_iso), progress)
+    assert len(cleaned) == 1
+    assert cleaned[0] is not None and not os.path.exists(cleaned[0])
+
+
 # ----------------------------------------------------------------------
 # Secure Boot (issue #12)
 # ----------------------------------------------------------------------

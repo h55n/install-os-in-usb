@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 
@@ -276,8 +277,28 @@ def test_the_deb_command_is_recognised(host, monkeypatch):
 def test_a_relative_command_is_made_absolute(host, monkeypatch):
     host("Linux")
     started_as(monkeypatch, "./bin/install-os-in-usb")
-    monkeypatch.setattr(privileges.os, "getcwd", lambda: "/home/mario/.venv")
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", "/home/mario/.venv")
     assert privileges.launch_method().path == VENV_COMMAND
+
+
+def test_a_relative_command_means_where_the_program_started_not_where_it_is_now(
+    host, monkeypatch
+):
+    host("Linux")
+    started_as(monkeypatch, "./bin/install-os-in-usb")
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", "/home/mario/.venv")
+    # Something changed directory since: the command did not move with it.
+    monkeypatch.setattr(privileges.os, "getcwd", lambda: "/tmp/altrove")
+    assert privileges.launch_method().path == VENV_COMMAND
+
+
+def test_a_relative_command_is_not_guessed_when_the_start_directory_is_unknown(
+    host, monkeypatch
+):
+    host("Linux")
+    started_as(monkeypatch, "./bin/install-os-in-usb")
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", "")
+    assert privileges.launch_method().kind is privileges.LaunchKind.OTHER
 
 
 def test_a_bare_command_name_is_looked_up(host, monkeypatch):
@@ -324,6 +345,34 @@ def test_windows_pip_command_keeps_its_path_when_no_exe_is_found(host, monkeypat
     assert privileges.launch_method() == privileges.Launch(privileges.LaunchKind.COMMAND, script)
 
 
+def test_a_relative_windows_command_is_made_absolute(host, monkeypatch):
+    # An administrator PowerShell opens in C:\Windows\System32, where
+    # .venv\Scripts\install-os-in-usb.exe names nothing.
+    relative = r".venv\Scripts\install-os-in-usb"
+    host("Windows", {relative: relative + ".EXE"})
+    started_as(monkeypatch, relative)
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", r"C:\Users\Mario Rossi\progetto")
+    absolute = r"C:\Users\Mario Rossi\progetto\.venv\Scripts\install-os-in-usb.EXE"
+    assert privileges.launch_method() == privileges.Launch(
+        privileges.LaunchKind.COMMAND, absolute
+    )
+    assert privileges.run_as_admin_hint().splitlines()[-1] == f"& '{absolute}'"
+
+
+def test_a_relative_windows_command_gets_its_exe_back_too(host, monkeypatch):
+    # Python 3.11: which() finds nothing for a path with a directory part.
+    relative = r".venv\Scripts\install-os-in-usb"
+    host("Windows")
+    started_as(monkeypatch, relative)
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", r"C:\progetto")
+    absolute = r"C:\progetto\.venv\Scripts\install-os-in-usb"
+    real_isfile = privileges.os.path.isfile
+    monkeypatch.setattr(
+        privileges.os.path, "isfile", lambda path: path == absolute + ".exe" or real_isfile(path)
+    )
+    assert privileges.launch_method().path == absolute + ".exe"
+
+
 def test_windows_python_dash_m_is_other_even_with_the_command_installed(host):
     host("Windows", {"install-os-in-usb": r"C:\Python\Scripts\install-os-in-usb.exe"})
     assert privileges.launch_method().kind is privileges.LaunchKind.OTHER
@@ -335,6 +384,26 @@ def test_appimage_hint_names_the_real_file_through_sudo(host, inside_appimage):
     assert "AppImage come root" in hint
     # The command stands alone on its last line, with nothing glued to it.
     assert hint.splitlines()[-1] == f"sudo -E {APPIMAGE}"
+
+
+@pytest.mark.parametrize(
+    ("name", "typed"),
+    [
+        ("Install OS in USB.AppImage", "'Install OS in USB.AppImage'"),
+        ("usb; rm -rf ~.AppImage", "'usb; rm -rf ~.AppImage'"),
+        ("usb$(reboot).AppImage", "'usb$(reboot).AppImage'"),
+        ("install-os-in-usb.AppImage", "install-os-in-usb.AppImage"),
+    ],
+)
+def test_an_appimage_in_usr_bin_is_quoted_by_name(host, name, typed):
+    # In /usr/bin the file is named without its directory, and an AppImage is
+    # called whatever its file is called.  The line is there to be pasted.
+    host("Linux", {**SUDO, **PKEXEC})
+    launch = privileges.Launch(privileges.LaunchKind.APPIMAGE, f"/usr/bin/{name}")
+    commands = privileges.restart_commands(launch, env={})
+    assert commands[0] == f"sudo -E {typed}"
+    assert commands[1] == f"pkexec {typed}"
+    assert shlex.split(commands[0]) == ["sudo", "-E", name]
 
 
 def test_appimage_hint_quotes_a_path_with_spaces(host, inside_appimage, monkeypatch):

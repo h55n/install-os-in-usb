@@ -217,6 +217,26 @@ def launch_method() -> Launch:
     return Launch(LaunchKind.OTHER)
 
 
+def _start_directory() -> str:
+    try:
+        return os.getcwd()
+    except OSError:  # removed while we were starting
+        return ""
+
+
+# Where the program was started.  A relative sys.argv[0] is relative to this,
+# whatever the working directory has become by the time somebody asks, so it
+# is read once, when this module is imported - which is at start-up.
+_START_DIRECTORY = _start_directory()
+
+
+def _from_start_directory(path: str, flavour=posixpath) -> str:
+    """``path`` made absolute against the directory the program was started in."""
+    if flavour.isabs(path) or not _START_DIRECTORY:
+        return path
+    return flavour.normpath(flavour.join(_START_DIRECTORY, path))
+
+
 def _appimage_path() -> str:
     """The AppImage file this process runs from, or ``""``.
 
@@ -248,9 +268,8 @@ def _posix_command_path() -> str:
         return ""
     if "/" not in argv0:
         return shutil.which(argv0) or ""
-    if not posixpath.isabs(argv0):
-        argv0 = posixpath.join(os.getcwd(), argv0)
-    return posixpath.normpath(argv0)
+    path = _from_start_directory(argv0, posixpath)
+    return posixpath.normpath(path) if posixpath.isabs(path) else ""
 
 
 def _windows_command_path() -> str:
@@ -260,7 +279,9 @@ def _windows_command_path() -> str:
     it back from Python 3.12 on; Python 3.11's ignores ``PATHEXT`` for a path
     with a directory part, so there the launcher's name is completed by hand.
     The full path matters: an administrator terminal does not have the virtual
-    environment the user activated, so the bare name may not run.
+    environment the user activated, so the bare name may not run - and it
+    opens in ``C:\\Windows\\System32``, where a path relative to the user's
+    project (``.venv\\Scripts\\install-os-in-usb``) names nothing.
     """
     argv0 = sys.argv[0] if sys.argv else ""
     name = ntpath.basename(argv0).lower()
@@ -268,18 +289,25 @@ def _windows_command_path() -> str:
         return ""
     found = shutil.which(argv0)
     if found:
-        return found
-    if not ntpath.isabs(argv0):
+        return _from_start_directory(found, ntpath)
+    path = _from_start_directory(argv0, ntpath)
+    if not ntpath.isabs(path):
         return ""
-    if not name.endswith(".exe") and os.path.isfile(argv0 + ".exe"):
-        return argv0 + ".exe"
-    return argv0
+    if not name.endswith(".exe") and os.path.isfile(path + ".exe"):
+        return path + ".exe"
+    return path
 
 
 def _shell_word(path: str) -> str:
-    """The AppImage or command as it has to be typed after sudo or pkexec."""
+    """The AppImage or command as it has to be typed after sudo or pkexec.
+
+    Quoted in both forms.  The command's own name needs none, but an AppImage
+    is called whatever its file is called: "Install OS in USB.AppImage"
+    printed bare would be four words to a shell, and a name holding ``;`` or
+    ``$(...)`` a different command, in a line whose only job is to be pasted.
+    """
     if posixpath.dirname(path) in _ROOT_PATH_DIRS:
-        return posixpath.basename(path)
+        return shlex.quote(posixpath.basename(path))
     return shlex.quote(path)
 
 

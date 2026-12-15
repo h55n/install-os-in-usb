@@ -10,6 +10,10 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+### Fixed
+
+- **Console windows no longer flash over the interface on Windows** ([#27](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27)), by [@Pietro00x](https://github.com/hackinglabs-stack/install-os-in-usb/pulls?q=author%3APietro00x). The programs that write the drive are started without a console of their own.
+  
 ## [0.4.0] – 2026-12-15
 
 **Beta.** The program erases the drive you point it at and still has not been run on

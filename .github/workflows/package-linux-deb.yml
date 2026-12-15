@@ -12,7 +12,12 @@ on:
       - "pyproject.toml"
       - ".github/workflows/package-linux-deb.yml"
   workflow_dispatch:
-  # A published release gets the tested package attached to it.
+  # A published release gets the tested package attached to it. That includes
+  # the ones GitHub marks as pre-releases: this project publishes its betas
+  # that way under a final version number (v0.2.0, v0.4.0), so skipping them
+  # would leave every release so far without a .deb. A version that really is
+  # a pre-release (0.5.0rc1) is built as 0.5.0~rc1, which dpkg sorts before
+  # 0.5.0: see debian_version in build_deb.py.
   release:
     types: [published]
 
@@ -133,11 +138,13 @@ jobs:
           path: dist
 
       # A clean container and no recommended packages: if the program starts
-      # here, the Depends field alone is enough to run it.
+      # here, the Depends field alone is enough to run it. The file is taken
+      # by pattern because its name carries the Debian spelling of the
+      # version, which differs from $VERSION for a pre-release (0.5.0~rc1).
       - name: Install the package
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends "./dist/install-os-in-usb_${VERSION}_all.deb"
+          apt-get install -y --no-install-recommends ./dist/install-os-in-usb_*_all.deb
           dpkg -L install-os-in-usb > installed-files.txt
 
       # First, before the program runs: as root it would write the caches
@@ -245,5 +252,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: gh release upload "$GITHUB_REF_NAME" "dist/install-os-in-usb_${VERSION}_all.deb" --clobber
+        run: gh release upload "$GITHUB_REF_NAME" dist/install-os-in-usb_*_all.deb --clobber

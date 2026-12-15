@@ -19,6 +19,10 @@ depend on the umask or on the file system the checkout lives on.
 The dependencies are Debian 13 and Ubuntu 26.04 LTS package names; Ubuntu
 24.04 has no PySide6 packages (see ``control.in``).  ``SOURCE_DATE_EPOCH``, when
 set, dates the changelog entry and every file in the package.
+
+A pre-release is packaged too, under the version Debian writes for it:
+``0.5.0rc1`` in ``pyproject.toml`` becomes ``0.5.0~rc1`` in the package and in
+the file name (see ``debian_version``).
 """
 
 from __future__ import annotations
@@ -77,17 +81,52 @@ class BuildError(Exception):
     """A problem that stops the build, reported in one line."""
 
 
+# A final version, or one with a pre-release suffix, spelled the way PEP 440
+# normalises it and setuptools writes it in the wheel's name: 0.5.0, 0.5.0a1,
+# 0.5.0b2, 0.5.0rc1.
+PACKAGED_VERSION = re.compile(
+    r"(?P<release>(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*)"
+    r"(?:(?P<stage>a|b|rc)(?P<number>0|[1-9][0-9]*))?"
+)
+
+
 def read_version() -> str:
     data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    version = data["project"]["version"]
-    # dpkg sorts 0.4.0rc1 after 0.4.0 (Debian writes it 0.4.0~rc1), so a
-    # packaged pre-release would block the upgrade to the final version.
-    if not re.fullmatch(r"\d+(\.\d+)*", version):
+    return data["project"]["version"]
+
+
+def debian_version(version: str) -> str:
+    """The project's version as dpkg has to read it: ``0.5.0rc1`` -> ``0.5.0~rc1``.
+
+    dpkg sorts ``0.5.0rc1`` after ``0.5.0``, so a release candidate packaged
+    under its Python spelling would never be upgraded to the final version.
+    A tilde sorts before everything, the end of the version included, which is
+    how Debian writes a pre-release: ``0.5.0~a1`` < ``0.5.0~b1`` < ``0.5.0~rc1``
+    < ``0.5.0``, the same order PEP 440 gives them.
+
+    The other way out of issue #41 was not to build a package when GitHub
+    marks the release as a pre-release.  This project publishes its betas
+    that way with a final version number (v0.2.0 and v0.4.0 both), so that
+    rule would have left every release so far without a .deb.
+
+    Only what sorts the same in both worlds is translated.  A ``.dev`` release
+    comes before the alphas in PEP 440, but ``~dev`` sorts after ``~a`` and
+    ``~b``; ``.post`` and ``+local`` have no Debian spelling that holds
+    against every other version either.  Those are refused, as is a spelling
+    PEP 440 would normalise (``0.5.0-rc1``), because the wheel's name and the
+    program's ``--version`` have to agree with the package letter for letter.
+    """
+    match = PACKAGED_VERSION.fullmatch(version)
+    if match is None:
         raise BuildError(
-            f"version {version}: only final versions such as 0.4.0 are packaged, "
-            "because dpkg would sort a pre-release after its final version"
+            f"version {version}: only a final version (0.5.0) or a pre-release "
+            "written as PEP 440 normalises it (0.5.0a1, 0.5.0b1, 0.5.0rc1) can be "
+            "packaged; .dev, .post and +local versions have no Debian spelling "
+            "that dpkg sorts the same way"
         )
-    return version
+    if match["stage"] is None:
+        return version
+    return f"{match['release']}~{match['stage']}{match['number']}"
 
 
 def read_text(path: Path) -> str:
@@ -173,7 +212,8 @@ def check_metainfo(path: Path, version: str) -> None:
     """Refuse AppStream metadata whose newest release is not this version.
 
     Software centres show that entry as the installed version, and the file
-    lists its releases by hand.
+    lists its releases by hand.  ``version`` is the Debian spelling: AppStream
+    orders versions as dpkg does, so a pre-release is ``0.5.0~rc1`` there too.
     """
     release = ElementTree.parse(path).getroot().find("releases/release")
     newest = None if release is None else release.get("version")
@@ -274,6 +314,9 @@ def build(wheel: Path | None, output: Path) -> Path:
     if shutil.which("dpkg-deb") is None:
         raise BuildError("dpkg-deb not found: build the package on Debian or Ubuntu")
     version = read_version()
+    # The wheel and the program carry the Python spelling; everything dpkg and
+    # AppStream read carries the Debian one.  They differ for a pre-release only.
+    package_version = debian_version(version)
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH") or time.time())
     when = datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC)
 
@@ -287,7 +330,7 @@ def build(wheel: Path | None, output: Path) -> Path:
         unpack_modules(wheel, stage / SITE_PACKAGES)
         resources = stage / SITE_PACKAGES / MODULE / "resources"
         app_id = read_app_id(resources.parent)
-        check_metainfo(LINUX / f"{app_id}.metainfo.xml", version)
+        check_metainfo(LINUX / f"{app_id}.metainfo.xml", package_version)
 
         write(stage, f"usr/bin/{PACKAGE}", read_text(HERE / PACKAGE))
         write(
@@ -311,11 +354,11 @@ def build(wheel: Path | None, output: Path) -> Path:
             (resources / "icon.svg").read_bytes(),
         )
         write(stage, f"{DOC_DIR}/copyright", read_text(HERE / "copyright"))
-        write(stage, f"{DOC_DIR}/changelog.gz", changelog(version, when))
+        write(stage, f"{DOC_DIR}/changelog.gz", changelog(package_version, when))
 
         control = render_control(
             read_text(HERE / "control.in"),
-            {"VERSION": version, "INSTALLED_SIZE": str(installed_size(stage))},
+            {"VERSION": package_version, "INSTALLED_SIZE": str(installed_size(stage))},
         )
         write(stage, "DEBIAN/control", control)
         write(stage, "DEBIAN/md5sums", md5sums(stage))
@@ -324,7 +367,7 @@ def build(wheel: Path | None, output: Path) -> Path:
         normalise(stage, epoch)
 
         output.mkdir(parents=True, exist_ok=True)
-        deb = output / f"{PACKAGE}_{version}_all.deb"
+        deb = output / f"{PACKAGE}_{package_version}_all.deb"
         # xz rather than the zstd Ubuntu's dpkg-deb picks by default, which
         # older Debian tools cannot read.
         subprocess.run(

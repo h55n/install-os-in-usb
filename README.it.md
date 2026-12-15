@@ -11,7 +11,7 @@
 Installa un sistema operativo completo (Windows o Linux) su un disco esterno USB
 partendo da un file ISO, da Windows 11 o da Ubuntu/Debian, con interfaccia grafica.
 
-> ## ⚠ BETA — v0.4.0, software in sviluppo e in prova
+> ## ⚠ BETA — v0.4.1, software in sviluppo e in prova
 >
 > **Il programma cancella il disco che gli indichi e non è ancora stato provato da
 > nessuno su hardware reale.** Usalo solo con dischi e dati che puoi permetterti di

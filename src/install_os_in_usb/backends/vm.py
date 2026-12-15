@@ -200,11 +200,20 @@ def tpm_supported() -> bool:
 
 
 def accelerator() -> str:
-    """Return the QEMU accelerator list for this host, fastest first."""
+    """Return the QEMU accelerator list for this host, fastest first.
+
+    Separated by colons, which is what ``-machine accel=`` takes:
+    ``accel=accels1[:accels2[:...]]``, and QEMU "uses the next one if the
+    previous one fails to initialize".  A **comma** would end the accel value
+    and start another machine property, so ``accel=kvm,tcg`` asks for a
+    machine property called ``tcg`` and QEMU refuses to start - which is
+    exactly what it did on every host that had hardware acceleration, while
+    the slowest path, plain ``tcg``, was the only one that worked.
+    """
     if platform.system() == "Windows":
-        return "whpx,tcg"
+        return "whpx:tcg"
     if os.path.exists("/dev/kvm"):
-        return "kvm,tcg"
+        return "kvm:tcg"
     return "tcg"
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from unittest.mock import patch
 
 import pytest
 
@@ -149,7 +150,64 @@ def test_prepare_vars_copy_is_writable_and_separate(tmp_path):
 
 
 def test_accelerator_is_a_known_value():
-    assert vm.accelerator() in {"kvm,tcg", "whpx,tcg", "tcg"}
+    assert vm.accelerator() in {"kvm:tcg", "whpx:tcg", "tcg"}
+
+
+def test_the_accelerator_list_is_separated_by_colons():
+    """``-machine accel=`` takes ``accels1[:accels2[:...]]``.
+
+    A comma ends the accel value and starts another machine property, so
+    ``accel=kvm,tcg`` asks for a property named ``tcg`` and QEMU will not
+    start.  This test exists because the old one asserted the broken value.
+    """
+    for system, kvm in (("Windows", False), ("Linux", True), ("Linux", False)):
+        with (
+            patch.object(vm.platform, "system", lambda s=system: s),
+            patch.object(vm.os.path, "exists", lambda p, k=kvm: k and p == "/dev/kvm"),
+        ):
+            assert "," not in vm.accelerator()
+
+
+def accelerator_for(system: str, has_kvm: bool) -> str:
+    """What accelerator() returns on a host of that shape."""
+    with (
+        patch.object(vm.platform, "system", lambda: system),
+        patch.object(vm.os.path, "exists", lambda p: has_kvm and p == "/dev/kvm"),
+    ):
+        return vm.accelerator()
+
+
+# The real values, not copies of them: a change in accelerator() has to reach
+# the structural test below, or it would keep passing on a broken accel list.
+HOST_ACCELERATORS = [
+    accelerator_for("Windows", False),
+    accelerator_for("Linux", True),
+    accelerator_for("Linux", False),
+]
+
+
+@pytest.mark.parametrize("accel", HOST_ACCELERATORS)
+@pytest.mark.parametrize("secure_boot", [False, True])
+def test_every_machine_property_is_a_key_value_pair(fake_iso, monkeypatch, accel, secure_boot):
+    """The structural check that would have caught the accel=kvm,tcg bug.
+
+    Whatever the accelerator and the options, ``-machine`` is
+    ``[type=]name[,prop=value[,...]]``: after the machine type, a comma-
+    separated item with no ``=`` in it is not something QEMU accepts.
+
+    Every accelerator is built here, not only this machine's, because that is
+    how the bug survived four releases: a runner without /dev/kvm takes the
+    plain ``tcg`` path, the one case that was already correct, so the suite
+    stayed green while QEMU would not start for anybody with hardware
+    acceleration.
+    """
+    monkeypatch.setattr(vm, "accelerator", lambda: accel)
+    cmd = vm.build_command(make_request(fake_iso, secure_boot=secure_boot))
+    machine = cmd[cmd.index("-machine") + 1]
+    kind, *properties = machine.split(",")
+    assert kind and "=" not in kind, machine
+    bare = [item for item in properties if "=" not in item]
+    assert bare == [], f"-machine {machine} has bare {bare}"
 
 
 def test_check_requirements_reports_every_dependency():
@@ -227,7 +285,7 @@ def patched_vm(monkeypatch, tmp_path):
     monkeypatch.setattr(vm, "qemu_binary", lambda: "/usr/bin/qemu-system-x86_64")
     monkeypatch.setattr(vm, "find_ovmf", lambda *a, **k: (str(code), str(varsfile)))
     monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: [])
-    monkeypatch.setattr(vm, "accelerator", lambda: "kvm,tcg")
+    monkeypatch.setattr(vm, "accelerator", lambda: "kvm:tcg")
     monkeypatch.setattr(vm.unmount, "release_disk", lambda device: [f"{device} liberato."])
     monkeypatch.setattr(vm.privileges, "elevate_command", lambda cmd, env=None: list(cmd))
     monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda device: [])

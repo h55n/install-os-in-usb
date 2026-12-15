@@ -23,12 +23,12 @@
 | `gui/worker.py` | `QThread` that runs a backend and reports back through signals. |
 | `core/disks.py` | Removable drive detection (`lsblk` on Linux, `Get-Disk` on Windows) and the checks that keep the program away from the wrong drive (see *Disk safety*). |
 | `core/privileges.py` | Elevation: `pkexec`/`sudo` on Linux, UAC on Windows; how this build was started, to say how to restart it as administrator. |
-| `core/proc.py` | The one way a program is started: on Windows, without a console window of its own. Every `subprocess` call in the package passes `proc.no_window_flags()`, and a test reads the source and fails on any call that does not. |
 | `core/unmount.py` | Releases the target drive before it is written to. |
 | `core/esp.py` | Checks, and repairs, `EFI\BOOT\BOOTX64.EFI` on a drive's EFI partition, for every mode: the loader names, the shim chain and the one rule for shim's `fbx64.efi` live here. |
 | `core/fatimage.py` | Builds the 1.44 MB FAT12 image that carries VM mode's answer file. |
 | `core/hostsettings.py` | This machine's own time zone and language, which the form starts from instead of a fixed default. Answers nothing when it cannot tell. |
 | `core/report.py` | The header of the log saved with **Salva registro…**. |
+| `core/proc.py` | Starts child processes without opening a console window on Windows. |
 | `backends/base.py` | Types shared by every backend: request, settings, errors. |
 | `backends/registry.py` | Which engine serves which mode, and that mode's requirements. The GUI asks here instead of importing backends one by one. |
 | `backends/vm.py` | The QEMU engine (v0.1). |

@@ -225,23 +225,52 @@ def test_the_time_zone_table_covers_the_world_and_is_well_formed():
         assert windows == windows.strip() and windows
 
 
+# Names the tz database ships that are not places, and that the table is not
+# expected to carry.  Which of them a machine has depends on how its tzdata
+# was built - Debian and Ubuntu install the POSIX-style ones, some
+# distributions split them into a separate package - so they are named here
+# rather than tolerated as a count, which would make the result depend on the
+# machine running the tests.
+NOT_PLACES = frozenset({
+    # Not zones at all: tzdata's own scaffolding.
+    "Factory", "localtime", "posixrules",
+    # POSIX compatibility names.  CLDR's bcp47 list does not carry them, so
+    # the table cannot either until they are mapped by hand - that is #47,
+    # and when it is done they come off this list rather than onto it.
+    "EST5EDT", "CST6CDT", "MST7MDT", "PST8PDT",
+})
+
+# Zones the tz database has and Windows does not, so CLDR maps them to
+# nothing.  A name leaves this set when Microsoft adds the zone; it is listed
+# rather than counted so that the day it happens, the failure says which.
+NO_WINDOWS_ZONE = frozenset({"Antarctica/Troll"})
+
+
 def test_the_time_zones_this_machine_knows_are_all_covered():
-    # Where the system has the tz database (every Linux CI job), its names
-    # have to be ones the program can translate.  Not all of them can be:
-    # Windows has no zone for the Troll research station, and a zone tzdata
-    # has just created reaches CLDR a release later.  A handful is that; more
-    # is a hole in the table, and the names are in the failure message.
+    """Every name this machine's tzdata has is one the program can translate.
+
+    The exceptions are named above instead of allowed as a count: a tolerance
+    passes or fails according to how the machine's tzdata was built, which
+    made this test green on CI and red on a contributor's own checkout.
+    """
     zoneinfo = pytest.importorskip("zoneinfo")
     names = zoneinfo.available_timezones()
     if not names:
         pytest.skip("no tz database on this machine")
-    not_places = {"Factory", "localtime", "posixrules"}
     unknown = sorted(
         name for name in names
-        if name not in unattend.WINDOWS_TIME_ZONES and name not in not_places
+        if name not in unattend.WINDOWS_TIME_ZONES
+        and name not in NOT_PLACES
+        and name not in NO_WINDOWS_ZONE
     )
-    assert len(unknown) <= 3, unknown
-    assert "Antarctica/Troll" not in unattend.WINDOWS_TIME_ZONES  # CLDR maps it to nothing
+    assert unknown == [], unknown
+
+
+def test_the_exception_lists_do_not_quietly_become_wrong():
+    """A name that gets mapped has to leave the lists, not sit in both."""
+    mapped = unattend.WINDOWS_TIME_ZONES
+    assert not (NOT_PLACES & mapped.keys()), sorted(NOT_PLACES & mapped.keys())
+    assert not (NO_WINDOWS_ZONE & mapped.keys()), sorted(NO_WINDOWS_ZONE & mapped.keys())
 
 
 def test_an_unknown_time_zone_is_refused_with_the_names_it_resembles():

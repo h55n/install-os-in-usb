@@ -66,13 +66,17 @@ jobs:
 
       # The AppImage relies on the desktop's graphics libraries like any
       # other; the runner image does not ship all of those PySide6 loads.
-      - name: Install Qt runtime libraries
+      # zstd is for the build: it unpacks the archive the licence texts of
+      # the bundled Python come from. The image normally has it; asking for
+      # it by name means the build does not depend on that.
+      - name: Install Qt runtime libraries and zstd
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libegl1 libgl1 libxkbcommon0 libdbus-1-3 \
             libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
-            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            zstd
 
       - name: Build the AppImage
         run: bash packaging/linux/appimage/build-appimage.sh dist

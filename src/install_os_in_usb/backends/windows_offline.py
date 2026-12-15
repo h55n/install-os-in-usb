@@ -75,6 +75,16 @@ APPLY_STEPS = 20
 _FULL = 100
 
 _PRO_RE = re.compile(r"\bpro$", re.IGNORECASE)
+
+# How DISM reports an image's architecture: the PROCESSOR_ARCHITECTURE_*
+# number, as the name answer files and Windows itself use for it.
+IMAGE_ARCHITECTURES: dict[int, str] = {0: "x86", 5: "arm", 6: "ia64", 9: "amd64", 12: "arm64"}
+_ARCHITECTURE_LABELS: dict[str, str] = {
+    "x86": "a 32 bit (x86)",
+    "arm": "ARM a 32 bit",
+    "arm64": "ARM a 64 bit (arm64)",
+    "ia64": "Itanium",
+}
 _TIMEOUT_S = 120
 
 
@@ -225,6 +235,48 @@ def parse_languages(output: str) -> tuple[list[str], str]:
     if isinstance(default_index, int) and 0 <= default_index < len(languages):
         default = languages[default_index]
     return languages, default
+
+
+def parse_architecture(output: str) -> str:
+    """The image's architecture from ``Get-WindowsImage -Index``.
+
+    ``"amd64"``, ``"arm64"``, ``"x86"``...; the bare number for one this
+    program has no name for; an empty string when DISM did not report it.
+    """
+    try:
+        data = json.loads(output) if output.strip() else {}
+    except json.JSONDecodeError as exc:
+        raise BackendError(f"Dettagli dell'edizione illeggibili: {exc}") from exc
+    if isinstance(data, list):
+        data = data[0] if data else {}
+    code = data.get("Architecture")
+    if isinstance(code, bool) or not isinstance(code, int):
+        return ""
+    return IMAGE_ARCHITECTURES.get(code, str(code))
+
+
+def require_supported_architecture(architecture: str) -> None:
+    """Refuse an image this program would turn into a drive that half works.
+
+    The answer file names ``amd64`` in every component, and Windows ignores
+    in silence a component written for another architecture: no local
+    account, so the first boot demands a Microsoft account; no portability
+    settings; and no SAN policy, so a Windows started from the drive brings
+    the host PC's internal disks online read-write - the damage the answer
+    file exists to prevent.  The boot files are x64 only as well
+    (``EFI\\BOOT\\BOOTX64.EFI``).  An image whose architecture DISM did not
+    report is let through.
+    """
+    if not architecture or architecture == unattend.ARCHITECTURE:
+        return
+    label = _ARCHITECTURE_LABELS.get(architecture, f"di tipo {architecture}")
+    raise BackendError(
+        f"Questa immagine di Windows è per processori {label}. Il programma prepara "
+        "solo dischi per PC a 64 bit (x64): con un'altra architettura Windows "
+        "ignorerebbe in silenzio il file di risposte, quindi niente account locale e "
+        "dischi interni degli altri PC lasciati online. Usa un'ISO di Windows a 64 bit "
+        "(x64)."
+    )
 
 
 def dism_percent(line: str) -> int | None:
@@ -432,7 +484,10 @@ class WindowsOfflineBackend:
         progress(4, "Lettura delle edizioni di Windows…")
         chosen = choose_image(self._list_images(image), request.windows_edition)
         progress(None, f"Edizione: {chosen.name} (indice {chosen.index}).")
-        languages, default_language = self._image_languages(image, chosen.index)
+        details = self._image_details(image, chosen.index)
+        # Before the drive is touched: see require_supported_architecture().
+        require_supported_architecture(parse_architecture(details))
+        languages, default_language = parse_languages(details)
         account = account_settings(request, languages, default_language)
         progress(None, f"Lingua di Windows: {account.ui_language}.")
         self._check_cancelled()
@@ -590,13 +645,17 @@ class WindowsOfflineBackend:
             )
         )
 
-    def _image_languages(self, image: str, index: int) -> tuple[list[str], str]:
+    def _image_details(self, image: str, index: int) -> str:
+        """One edition's details as JSON, for the ``parse_*`` functions.
+
+        Only this form of the call has them: without ``-Index``,
+        ``Get-WindowsImage`` lists names and sizes and no architecture.
+        """
         quoted = image.replace("'", "''")
-        return parse_languages(
-            self._powershell(
-                f"Get-WindowsImage -ImagePath '{quoted}' -Index {index} | "
-                "Select-Object Languages, DefaultLanguageIndex | ConvertTo-Json -Compress"
-            )
+        return self._powershell(
+            f"Get-WindowsImage -ImagePath '{quoted}' -Index {index} | "
+            "Select-Object Languages, DefaultLanguageIndex, Architecture | "
+            "ConvertTo-Json -Compress"
         )
 
     def _write_file(self, path: str, content: str) -> None:

@@ -69,8 +69,15 @@ _HEADER = (
     'xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">\n'
 )
 _FOOTER = "</unattend>\n"
+# The one architecture these answer files are written for.  Windows matches a
+# component by name *and* architecture and ignores, without a word outside
+# setupact.log, one that does not match: on an arm64 or 32-bit image the whole
+# file would do nothing - no account, no SAN policy.  So the backends refuse
+# such an image instead (windows_offline.require_supported_architecture).
+ARCHITECTURE = "amd64"
+
 _COMPONENT = (
-    '<component name="{name}" processorArchitecture="amd64" '
+    f'<component name="{{name}}" processorArchitecture="{ARCHITECTURE}" '
     'publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">'
 )
 

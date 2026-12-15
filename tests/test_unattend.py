@@ -107,6 +107,19 @@ def test_the_offline_answer_file_carries_the_portability_commands():
     assert "PreventDeviceEncryption" in paths
 
 
+def test_every_component_names_the_one_architecture_the_backend_accepts():
+    # Windows ignores, silently, a component for another architecture.
+    for document in (
+        unattend.offline_answer_file(ACCOUNT),
+        unattend.vm_answer_file(),
+        unattend.san_policy_answer_file(),
+    ):
+        components = ET.fromstring(document).findall(".//u:component", NS)
+        assert components
+        assert {c.get("processorArchitecture") for c in components} == {unattend.ARCHITECTURE}
+    assert unattend.ARCHITECTURE == "amd64"
+
+
 # ----------------------------------------------------------------------
 # Settings translated from the form
 # ----------------------------------------------------------------------

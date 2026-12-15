@@ -27,6 +27,8 @@
 #define AppExeName "install-os-in-usb.exe"
 #define AppPublisher "Hacking Labs APS"
 #define AppURL "https://github.com/hackinglabs-stack/install-os-in-usb"
+; The mutex the running program holds: launcher.py creates it under this name.
+#define AppMutexName "InstallOsInUsb-5AAC8154-F946-467E-842C-EE9489D65EEB"
 
 #ifndef AppDir
   #define AppDir AddBackslash(SourcePath) + "..\..\dist\install-os-in-usb"
@@ -73,6 +75,14 @@ AppUpdatesURL={#AppURL}/releases
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
+; Setup and the uninstaller look for the program's mutex before anything
+; else and, while it exists, ask for the program to be closed and wait; a
+; silent run with /SUPPRESSMSGBOXES stops instead.  Without this an upgrade
+; over a running copy is left to the Restart Manager, which offers to close
+; the program on the user's behalf and in a silent run just closes it, and
+; this program may be half-way through writing a drive.  The plain name is
+; seen within a session, the Global one from every session of the machine.
+AppMutex={#AppMutexName},Global\{#AppMutexName}
 ; The program itself always runs as administrator, and it is installed for
 ; every user of the machine under Program Files.
 PrivilegesRequired=admin

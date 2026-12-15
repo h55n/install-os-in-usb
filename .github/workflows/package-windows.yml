@@ -96,9 +96,10 @@ jobs:
           ./packaging/windows/smoke-test.ps1 -Exe (Join-Path $target 'install-os-in-usb\install-os-in-usb.exe') -Version $env:VERSION
 
       # Install silently into a folder with spaces in its name, as Program
-      # Files has, start the installed copy, then uninstall and make sure
-      # nothing is left behind.  Runners are already elevated, so neither the
-      # installer nor the program stops at a UAC prompt.
+      # Files has, start the installed copy, try to install again while it is
+      # running, then uninstall and make sure nothing is left behind.  Runners
+      # are already elevated, so neither the installer nor the program stops
+      # at a UAC prompt.
       - name: Smoke-test the installer
         timeout-minutes: 15
         env:
@@ -119,6 +120,42 @@ jobs:
           if (-not (Test-Path -LiteralPath $shortcut)) { throw "Start menu shortcut missing: $shortcut" }
 
           ./packaging/windows/smoke-test.ps1 -Exe $exe -Version $env:VERSION
+
+          # An upgrade over a running copy.  While it runs the program holds
+          # a named mutex (launcher.py), which is AppMutex in installer.iss:
+          # Setup has to find it and stop, neither closing the program, which
+          # may be writing a drive, nor failing half-way on files in use.
+          $mutexName = 'Global\InstallOsInUsb-5AAC8154-F946-467E-842C-EE9489D65EEB'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $app = Start-Process -FilePath $exe -PassThru
+          try {
+            $held = $false
+            $deadline = (Get-Date).AddSeconds(60)
+            while (-not $held -and -not $app.HasExited -and (Get-Date) -lt $deadline) {
+              $mutex = $null
+              $held = [System.Threading.Mutex]::TryOpenExisting($mutexName, [ref]$mutex)
+              if ($mutex) { $mutex.Dispose() }
+              if (-not $held) { Start-Sleep -Milliseconds 500 }
+            }
+            if (-not $held) { throw "The running program does not hold the mutex Setup looks for" }
+            $p = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`"")
+            if ($p.ExitCode -eq 0) { throw "Setup installed over a running copy of the program" }
+            if ($app.HasExited) { throw "Setup closed the running program" }
+            Write-Host "Setup refused to install over the running program (exit code $($p.ExitCode))"
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+            $app.WaitForExit()
+          }
+          # The uninstaller looks for the same mutex, so the program has to
+          # be gone before it starts.
+          $deadline = (Get-Date).AddSeconds(30)
+          do {
+            $mutex = $null
+            $held = [System.Threading.Mutex]::TryOpenExisting($mutexName, [ref]$mutex)
+            if ($mutex) { $mutex.Dispose() }
+            if ($held) { Start-Sleep -Milliseconds 500 }
+          } while ($held -and (Get-Date) -lt $deadline)
 
           $p = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -Wait -PassThru -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')

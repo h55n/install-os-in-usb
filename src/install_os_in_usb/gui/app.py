@@ -39,7 +39,7 @@ from install_os_in_usb.backends.base import (
     InstallRequest,
     UserSettings,
 )
-from install_os_in_usb.core import disks, privileges, report
+from install_os_in_usb.core import disks, hostsettings, privileges, report
 from install_os_in_usb.gui.worker import InstallWorker
 
 CONFIRM_WORD = "CANCELLA"
@@ -172,10 +172,12 @@ class MainWindow(QMainWindow):
         self.locale_combo = QComboBox()
         self.locale_combo.setEditable(True)
         self.locale_combo.addItems(OFFERED_LOCALES)
+        self._start_from(self.locale_combo, hostsettings.locale_name())
         form.addRow("Lingua del sistema:", self.locale_combo)
         self.timezone_combo = QComboBox()
         self.timezone_combo.setEditable(True)
         self.timezone_combo.addItems(OFFERED_TIME_ZONES)
+        self._start_from(self.timezone_combo, hostsettings.time_zone())
         self.timezone_combo.setToolTip(
             "Scegli dall'elenco o scrivi qualsiasi fuso nella forma Continente/Città, "
             "per esempio Asia/Kolkata o America/Mexico_City."
@@ -307,6 +309,18 @@ class MainWindow(QMainWindow):
                 else ""
             ),
         )
+
+    @staticmethod
+    def _start_from(combo: QComboBox, value: str) -> None:
+        """Select this machine's own setting, adding it when the list lacks it.
+
+        An empty ``value`` (it could not be told) leaves the first entry.
+        """
+        if not value:
+            return
+        if combo.findText(value) < 0:
+            combo.insertItem(0, value)
+        combo.setCurrentText(value)
 
     def build_user_settings(self, mode: InstallMode) -> UserSettings:
         """Collect the account settings the offline modes need.

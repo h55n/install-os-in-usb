@@ -27,6 +27,7 @@
 | `core/unmount.py` | Libera il disco di destinazione prima della scrittura. |
 | `core/esp.py` | Controlla, e ripara, `EFI\BOOT\BOOTX64.EFI` sulla partizione EFI di un disco, per tutte le modalità: i nomi dei bootloader, la catena di shim e l'unica regola per `fbx64.efi` di shim stanno qui. |
 | `core/fatimage.py` | Costruisce l'immagine FAT12 da 1,44 MB con il file di risposte della modalità VM. |
+| `core/hostsettings.py` | Il fuso orario e la lingua di questo computer, da cui il modulo parte invece che da un valore fisso. Non risponde niente quando non riesce a saperlo. |
 | `core/report.py` | L'intestazione del registro salvato con **Salva registro…**. |
 | `backends/base.py` | Tipi comuni a tutti i backend: richiesta, impostazioni, errori. |
 | `backends/registry.py` | Quale motore serve quale modalità, e i requisiti di quella modalità. L'interfaccia chiede qui invece di importare i backend uno per uno. |

@@ -19,10 +19,11 @@ opened, fixed.
   ([#36](https://github.com/hackinglabs-stack/install-os-in-usb/issues/36)). The time zone table was 35 entries written by hand, nearly all
   European; it is now generated from Unicode CLDR and the IANA tz database, 598
   names, so `Asia/Kolkata` or `America/Mexico_City` no longer mean choosing UTC and
-  fixing it after the first boot. The form offers time zones around the world
-  instead of five European ones, and any other can still be typed. Languages with a
-  script, a numeric region or a variant are accepted: `sr_RS@latin`, `es_419`,
-  `ca_ES@valencia`, `zh-Hans-CN`.
+  fixing it after the first boot. The form offers time zones and languages from
+  around the world instead of five European ones, starts from the time zone and
+  language of the computer it runs on, and still takes anything typed. Languages
+  with a script, a numeric region or a variant are accepted: `sr_RS@latin`,
+  `es_419`, `ca_ES@valencia`, `zh-Hans-CN`.
 - **VM mode reports what is on the drive, not what it assumes happened**
   ([#33](https://github.com/hackinglabs-stack/install-os-in-usb/issues/33)). Closing the virtual machine without installing used to end with
   "Il disco è pronto per l'avvio". The last line now comes from the boot files that

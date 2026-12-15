@@ -27,6 +27,7 @@
 | `core/unmount.py` | Releases the target drive before it is written to. |
 | `core/esp.py` | Checks, and repairs, `EFI\BOOT\BOOTX64.EFI` on a drive's EFI partition, for every mode: the loader names, the shim chain and the one rule for shim's `fbx64.efi` live here. |
 | `core/fatimage.py` | Builds the 1.44 MB FAT12 image that carries VM mode's answer file. |
+| `core/hostsettings.py` | This machine's own time zone and language, which the form starts from instead of a fixed default. Answers nothing when it cannot tell. |
 | `core/report.py` | The header of the log saved with **Salva registro…**. |
 | `backends/base.py` | Types shared by every backend: request, settings, errors. |
 | `backends/registry.py` | Which engine serves which mode, and that mode's requirements. The GUI asks here instead of importing backends one by one. |

@@ -1155,8 +1155,8 @@ class LinuxOfflineBackend:
         elif signed:
             step = (
                 "Installazione del bootloader UEFI (--removable; il grub-install di "
-                f"questo sistema non ha l'opzione {SECURE_BOOT_OPTION}, quindi sceglie da "
-                "solo se usare shim e GRUB firmati)…"
+                f"questo sistema non ha l'opzione {SECURE_BOOT_OPTION}: dopo si controlla "
+                "che cosa ha installato)…"
             )
         else:
             step = (
@@ -1173,7 +1173,9 @@ class LinuxOfflineBackend:
         # the ESP says which it is; and when it is shim, the check below
         # wants the GRUB it starts next to it.
         shim = removable_loader_is_shim(root, esp_root)
-        if explicit and not shim:
+        if signed and not shim:
+            # Asked for or not, the image could have had Secure Boot and the
+            # drive does not: worth more than silence.
             progress(
                 None,
                 "Attenzione: grub-install non ha messo shim in EFI/BOOT/BOOTX64.EFI. Su un "

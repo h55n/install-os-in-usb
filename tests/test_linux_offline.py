@@ -968,9 +968,12 @@ def test_the_real_unsquashfs_draws_its_bar_on_a_pipe(tmp_path):
     # And the other half of the premise: with its output on a pipe, not a
     # terminal, unsquashfs still draws the bar, and on stdout.  If it did not,
     # every faked test would pass while the real bar sat at 20% for minutes.
-    # So this is the one test that can fail with no change to the code: a
-    # failure here is a finding about the unsquashfs installed on this
-    # machine, and it means the progress display is broken for its users.
+    # So this is the one test that can fail with no change to the code, and
+    # it is kept that way on purpose: a failure here is a finding about the
+    # unsquashfs installed on this machine, and it means the progress display
+    # is broken for its users.  It asks for little: unsquashfs draws the
+    # finished bar when it ends however short the run was (seen with 4.7.5 on
+    # 400 files of 20 kB), so only that last redraw is required.
     source = tmp_path / "source"
     source.mkdir()
     for number in range(200):
@@ -1683,6 +1686,10 @@ def test_a_grub_install_without_the_secure_boot_option_is_not_given_it(
     grub = next(c for c, _ in orchestration["commands"] if "grub-install" in c)
     assert "--uefi-secure-boot" not in grub
     assert any("non ha l'opzione --uefi-secure-boot" in text for _, text in events)
+    # It does not claim grub-install can pick shim by itself, and it says what
+    # the drive ended up with: no shim, so no Secure Boot.
+    assert not any("sceglie da solo" in text for _, text in events)
+    assert any("non ha messo shim" in text for _, text in events)
     assert 100 in [percent for percent, _ in events]
 
 

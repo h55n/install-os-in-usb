@@ -34,6 +34,7 @@ MODULES: tuple[str, ...] = (
     "install_os_in_usb.core.disks",
     "install_os_in_usb.core.esp",
     "install_os_in_usb.core.fatimage",
+    "install_os_in_usb.core.hostsettings",
     "install_os_in_usb.core.privileges",
     "install_os_in_usb.core.proc",
     "install_os_in_usb.core.report",

@@ -29,6 +29,10 @@ class BackendError(RuntimeError):
 # against the backends themselves rather than against a copy of the list.
 OFFERED_LOCALES: tuple[str, ...] = (
     "it_IT.UTF-8", "en_US.UTF-8", "en_GB.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8",
+    "es_ES.UTF-8", "es_MX.UTF-8", "pt_PT.UTF-8", "pt_BR.UTF-8", "nl_NL.UTF-8",
+    "pl_PL.UTF-8", "ro_RO.UTF-8", "el_GR.UTF-8", "tr_TR.UTF-8", "uk_UA.UTF-8",
+    "ru_RU.UTF-8", "ar_EG.UTF-8", "hi_IN.UTF-8", "zh_CN.UTF-8", "zh_TW.UTF-8",
+    "ja_JP.UTF-8", "ko_KR.UTF-8",
 )
 # Around the world, west of Rome last: a drive made here may be meant for
 # somebody anywhere.  Names as the tz database spells them today.

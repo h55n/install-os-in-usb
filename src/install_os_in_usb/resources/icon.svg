@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Install OS in USB: a USB drive receiving a disc image. -->
+  <rect x="88" y="16" width="80" height="64" rx="6" fill="#c3cad3" stroke="#7b8794" stroke-width="4"/>
+  <rect x="106" y="34" width="16" height="16" rx="2" fill="#5b6773"/>
+  <rect x="134" y="34" width="16" height="16" rx="2" fill="#5b6773"/>
+  <rect x="64" y="72" width="128" height="168" rx="20" fill="#1d5fa8" stroke="#123e6e" stroke-width="4"/>
+  <path d="M128 102 V172 M98 144 L128 174 L158 144" fill="none" stroke="#ffffff" stroke-width="16"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="190" cy="196" r="46" fill="#f2b632" stroke="#9a6b00" stroke-width="4"/>
+  <circle cx="190" cy="196" r="28" fill="none" stroke="#d99a12" stroke-width="3"/>
+  <circle cx="190" cy="196" r="11" fill="#ffffff" stroke="#9a6b00" stroke-width="4"/>
+</svg>

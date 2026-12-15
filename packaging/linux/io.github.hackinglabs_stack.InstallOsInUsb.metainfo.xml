@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.hackinglabs_stack.InstallOsInUsb</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Install OS in USB</name>
+  <summary>Install Windows or Linux on an external USB drive from an ISO</summary>
+  <summary xml:lang="it">Installa Windows o Linux su un disco USB esterno partendo da una ISO</summary>
+
+  <developer id="it.hackinglabs">
+    <name>Hacking Labs APS</name>
+  </developer>
+
+  <description>
+    <p>
+      Install OS in USB installs a complete operating system on an external USB drive,
+      so the drive can be carried around and started on another PC. It is not a tool for
+      writing a bootable installer stick: the result is an installed system.
+    </p>
+    <p>Three ways to install, depending on the ISO and the machine:</p>
+    <ul>
+      <li>Virtual machine mode: the ISO's own installer runs in QEMU with the USB drive attached.</li>
+      <li>Offline Debian/Ubuntu mode: the system is copied straight onto the drive, with the account created for you.</li>
+      <li>Offline Windows mode (from a Windows host): Windows 10/11 is applied straight onto the drive.</li>
+    </ul>
+    <p>
+      The selected drive is erased completely. The program is in beta and has not been
+      tested on real hardware yet.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.hackinglabs_stack.InstallOsInUsb.desktop</launchable>
+  <provides>
+    <binary>install-os-in-usb</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/hackinglabs-stack/install-os-in-usb</url>
+  <url type="bugtracker">https://github.com/hackinglabs-stack/install-os-in-usb/issues</url>
+  <url type="vcs-browser">https://github.com/hackinglabs-stack/install-os-in-usb</url>
+  <url type="contribute">https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Choosing the ISO and the drive</caption>
+      <image>https://raw.githubusercontent.com/hackinglabs-stack/install-os-in-usb/main/docs/img/anteprima-1-avvio.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Offline Debian/Ubuntu mode: the account to create</caption>
+      <image>https://raw.githubusercontent.com/hackinglabs-stack/install-os-in-usb/main/docs/img/anteprima-4-offline.png</image>
+    </screenshot>
+  </screenshots>
+
+  <categories>
+    <category>System</category>
+    <category>Utility</category>
+  </categories>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.3.0" date="2026-12-14" type="development">
+      <description>
+        <p>Offline Windows mode, portable installs in virtual machine mode and drive safety checks.</p>
+      </description>
+    </release>
+  </releases>
+</component>

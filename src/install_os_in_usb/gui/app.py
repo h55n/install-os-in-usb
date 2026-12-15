@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from install_os_in_usb import __version__
+from install_os_in_usb import __version__, resources
 from install_os_in_usb.backends import registry, vm
 from install_os_in_usb.backends.base import (
     BackendError,
@@ -525,10 +525,28 @@ class QInputDialogCompat:
         return QInputDialog.getText(parent, title, label)
 
 
-def run(argv: list[str]) -> int:
-    app = QApplication(argv)
+def application_icon() -> QIcon:
+    """The program's icon, read from the package so every build carries it."""
+    pixmap = QPixmap()
+    pixmap.loadFromData(resources.read_bytes(resources.ICON_PNG), "PNG")
+    return QIcon(pixmap)
+
+
+def configure_application(app: QApplication) -> None:
+    """Name, version, icon and desktop-entry id shared by every window.
+
+    The desktop-entry id lets Wayland compositors and Linux docks match the
+    window to the installed launcher and its icon.
+    """
     app.setApplicationName("Install OS in USB")
     app.setApplicationVersion(__version__)
+    app.setDesktopFileName(resources.APP_ID)
+    app.setWindowIcon(application_icon())
+
+
+def run(argv: list[str]) -> int:
+    app = QApplication(argv)
+    configure_application(app)
     win = MainWindow()
     win.show()
     return app.exec()

@@ -46,6 +46,11 @@ install-os-in-usb = "install_os_in_usb.__main__:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The icon travels inside the package, so wheels, the AppImage, the .deb and
+# the Windows build all read it the same way (importlib.resources).
+[tool.setuptools.package-data]
+"install_os_in_usb.resources" = ["*.svg", "*.png", "*.ico"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

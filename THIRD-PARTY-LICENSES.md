@@ -16,6 +16,7 @@ those two packages.
 | shiboken6 | see `requirements.txt` in `packaging/` | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | https://pypi.org/project/shiboken6/ |
 | Qt 6 libraries (shipped inside PySide6-Essentials) | as bundled by PySide6 | LGPL-3.0 | https://download.qt.io/official_releases/qt/ |
 | CPython, in the AppImage | see `packaging/linux/appimage/build-appimage.sh` | PSF-2.0 | https://github.com/astral-sh/python-build-standalone |
+| OpenSSL, SQLite, libffi, ncurses, libedit, bzip2, liblzma, zlib, expat, mpdecimal, libuuid and Berkeley DB, linked into that CPython | as built by python-build-standalone | Apache-2.0, MIT and X11, BSD-style, zlib, Sleepycat, public domain | one `LICENSE.<library>.txt` each, inside the AppImage |
 | CPython, in the Windows package (`python3*.dll`, the standard library, the extension modules) | the `python-version` in `.github/workflows/package-windows.yml` | PSF-2.0 | https://www.python.org/downloads/source/ |
 | OpenSSL, libffi, bzip2 and the Microsoft C runtime, which CPython's Windows build includes | as shipped with that Python | Apache-2.0, MIT, the bzip2 licence, Microsoft's terms for its redistributable code | named in CPython's `LICENSE.txt` |
 | PyInstaller bootloader and run-time hooks, inside the Windows executable | see `packaging/windows/requirements.txt` | GPL-2.0-or-later with the bootloader exception; Apache-2.0 for the hooks | https://github.com/pyinstaller/pyinstaller |
@@ -25,8 +26,8 @@ purpose: it leaves out QtWebEngine, and with it Chromium and ffmpeg.
 
 The LGPL-3.0 and GPL-3.0 arms of the Qt/PySide6 licence are both compatible
 with GPL-3.0-or-later, and PSF-2.0 is as well, so the packages as a whole are
-distributable under the GPLv3. The libraries inside CPython's Windows build
-are under permissive licences the GPLv3 accepts, and PyInstaller's bootloader
+distributable under the GPLv3. The libraries inside the two builds of CPython
+are under licences the GPLv3 accepts too, and PyInstaller's bootloader
 exception lets it be distributed inside a program under any licence.
 
 ## Replacing the Qt libraries yourself
@@ -56,13 +57,16 @@ checksums of everything it fetches, is in this repository under
 - GPL-3.0: [`LICENSE`](LICENSE) in this repository, and `/usr/share/common-licenses/GPL-3` on Debian and Ubuntu.
 - LGPL-3.0: https://www.gnu.org/licenses/lgpl-3.0.txt — and `/usr/share/common-licenses/LGPL-3` on Debian and Ubuntu.
 - PSF-2.0: https://docs.python.org/3/license.html
-- CPython for Windows and PyInstaller: their licence files are not in this
-  repository. They belong to the Python and the PyInstaller a package was
-  built with, so `packaging/windows/build.ps1` copies them from there.
+- CPython, the libraries inside it and PyInstaller: their licence files are
+  not in this repository. They belong to the Python and the PyInstaller a
+  package was built with, so `packaging/linux/appimage/build-appimage.sh` and
+  `packaging/windows/build.ps1` copy them from there.
 
 The AppImage carries both texts under
-`usr/share/doc/install-os-in-usb/`; the Windows installer and the portable zip
-carry them next to the program: `LICENSE.txt` beside the executable and, in
+`usr/share/doc/install-os-in-usb/` and, in the `python` folder there, the
+licence of CPython and of every library python-build-standalone builds it
+with (a few of them belong to Tk, which the AppImage leaves out). The Windows
+installer and the portable zip carry them next to the program: `LICENSE.txt` beside the executable and, in
 the `licenses` folder, `LGPL-3.0.txt`, `Python-LICENSE.txt` (CPython's own
 `LICENSE.txt`, which on Windows also holds the terms of the libraries listed
 above) and `PyInstaller-COPYING.txt`.

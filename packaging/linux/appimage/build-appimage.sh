@@ -24,9 +24,9 @@
 #               filesystem that keeps permissions and symlinks, so under WSL
 #               not on /mnt/c.
 #
-# Needs x86_64 Linux with bash, curl, sha256sum, tar and file (appimagetool
-# refuses to start without it), and network access. CI builds on Ubuntu 22.04:
-# see .github/workflows/package-linux-appimage.yml.
+# Needs x86_64 Linux with bash, curl, sha256sum, tar, zstd and file
+# (appimagetool refuses to start without it), and network access. CI builds on
+# Ubuntu 22.04: see .github/workflows/package-linux-appimage.yml.
 #
 # What it does:
 #   1. downloads a relocatable CPython, appimagetool and the AppImage runtime,
@@ -36,7 +36,8 @@
 #      wheel is built by pip with the build backend pyproject.toml asks for
 #      (setuptools), fetched unpinned from PyPI as for the PyPI release;
 #   3. removes what only a developer would use (pip, Tk, headers, Qt Designer);
-#   4. adds AppRun, the desktop entry, the AppStream metadata and the icons;
+#   4. adds AppRun, the desktop entry, the AppStream metadata, the icons and
+#      the licence texts, those of the Python build included;
 #   5. packs the AppDir with appimagetool.
 set -euo pipefail
 umask 022
@@ -57,6 +58,11 @@ umask 022
 PYTHON_RELEASE=20261211
 PYTHON_VERSION=3.12.16
 PYTHON_SHA256=cd332a11067f6b347839bc5f88a350b0bc00437a1e1db7629d66e03a7d4fba56
+# The "full" archive of the same build. Nothing in it runs or ships except
+# its python/licenses folder: the interpreter has OpenSSL, SQLite, libffi,
+# ncurses and a dozen more libraries linked into it, and the archive unpacked
+# above carries the licence of CPython alone.
+PYTHON_FULL_SHA256=92d5f5b5020b6e55685ed5893cd5d8701ee948a4da940cfaac7f9532214dd861
 PYTHON_MINOR=${PYTHON_VERSION%.*}
 APPIMAGETOOL_VERSION=1.9.1
 APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
@@ -74,7 +80,7 @@ die() {
 
 [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] \
     || die "the AppImage can only be built on x86_64 Linux"
-for tool in curl sha256sum tar file; do
+for tool in curl sha256sum tar zstd file; do
     command -v "$tool" >/dev/null || die "$tool is needed but was not found on PATH"
 done
 
@@ -108,10 +114,13 @@ fetch() {
 }
 
 python_tgz="$downloads/cpython-$PYTHON_VERSION+$PYTHON_RELEASE-install_only_stripped.tar.gz"
+python_full="$downloads/cpython-$PYTHON_VERSION+$PYTHON_RELEASE-full.tar.zst"
 appimagetool="$downloads/appimagetool-$APPIMAGETOOL_VERSION-x86_64.AppImage"
 runtime="$downloads/runtime-$RUNTIME_RELEASE-x86_64"
 fetch "https://github.com/astral-sh/python-build-standalone/releases/download/$PYTHON_RELEASE/cpython-$PYTHON_VERSION%2B$PYTHON_RELEASE-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz" \
     "$PYTHON_SHA256" "$python_tgz"
+fetch "https://github.com/astral-sh/python-build-standalone/releases/download/$PYTHON_RELEASE/cpython-$PYTHON_VERSION%2B$PYTHON_RELEASE-x86_64-unknown-linux-gnu-pgo%2Blto-full.tar.zst" \
+    "$PYTHON_FULL_SHA256" "$python_full"
 fetch "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage" \
     "$APPIMAGETOOL_SHA256" "$appimagetool"
 fetch "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_RELEASE/runtime-x86_64" \
@@ -159,20 +168,23 @@ bundled_pip install --no-warn-script-location --only-binary=:all: --require-hash
 # program does not use; PySide6-Essentials is already in place.
 bundled_pip install --no-warn-script-location --no-deps "$wheel"
 
-# python-build-standalone bundles OpenSSL, SQLite, libffi, ncurses and more,
-# whose notices live in the tree we are about to prune. Keep whatever licence
-# files it ships, wherever it puts them, before anything is deleted: guessing
-# the path would quietly drop them the next time upstream moves them.
+# python-build-standalone links OpenSSL, SQLite, libffi, ncurses and more into
+# the interpreter. Their licences are not in the tree unpacked above, which
+# has CPython's LICENSE.txt and nothing else of the kind (its share/ folder,
+# removed below, holds man pages and terminfo); searching that tree found
+# only pip's own licence files, and pip does not ship. Upstream keeps them in
+# python/licenses of the full archive, one file per library, CPython's
+# included. If a later release moves them, tar finds nothing and the build
+# stops here instead of shipping without them.
 py_licenses="$work/python-licenses"
 rm -rf -- "$py_licenses"
 mkdir -p -- "$py_licenses"
-find "$py_root" \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) \
-    -type f -not -path "$stdlib/test/*" -print0 |
-    while IFS= read -r -d '' found; do
-        relative=${found#"$py_root"/}
-        install -Dm644 "$found" "$py_licenses/${relative//\//_}"
-    done
-echo "Kept $(find "$py_licenses" -type f | wc -l) licence files from the Python build"
+zstd --decompress --stdout -- "$python_full" |
+    tar -x -C "$py_licenses" --strip-components=2 --no-same-owner --no-same-permissions \
+        --wildcards 'python/licenses/*'
+[ -s "$py_licenses/LICENSE.cpython.txt" ] \
+    || die "the full Python archive has no python/licenses/LICENSE.cpython.txt"
+echo "Took $(find "$py_licenses" -type f | wc -l) licence files from the Python build"
 
 echo "Removing what the running program never loads"
 # pip is of no use inside a read-only image, and the scripts it wrote to bin/
@@ -225,10 +237,8 @@ doc="$appdir/usr/share/doc/install-os-in-usb"
 install -Dm644 "$repo/LICENSE" "$doc/LICENSE"
 install -Dm644 "$repo/THIRD-PARTY-LICENSES.md" "$doc/THIRD-PARTY-LICENSES.md"
 install -Dm644 "$repo/licenses/LGPL-3.0.txt" "$doc/LGPL-3.0.txt"
-if [ -n "$(ls -A "$py_licenses" 2>/dev/null)" ]; then
-    install -d "$doc/python"
-    install -m644 "$py_licenses"/* "$doc/python/"
-fi
+install -d "$doc/python"
+install -m644 "$py_licenses"/* "$doc/python/"
 
 echo "Packing the AppImage"
 tool_dir="$work/appimagetool"

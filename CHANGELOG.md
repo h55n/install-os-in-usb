@@ -69,6 +69,30 @@ opened, fixed.
 - **The restart advice** names an AppImage in `/usr/bin` in quotes, and on Windows
   gives a relative command its full path.
 
+## [0.4.1] – 2026-12-15
+
+### Fixed
+
+- **Virtual machine mode could not start on any computer with hardware
+  acceleration** — which is almost every computer. The accelerator list was
+  written `accel=kvm,tcg`, but `-machine` separates its own properties with
+  commas and the accelerator list with colons, so QEMU read `tcg` as a machine
+  property it does not have and refused to start. It is now `accel=kvm:tcg`
+  (`whpx:tcg` on Windows), which is the documented form and keeps the fallback
+  to software emulation.
+
+  This has been broken since virtual machine mode was first written, so in
+  **every release so far**: v0.1.0, v0.2.0, v0.3.0 and v0.4.0. The one case
+  that worked was a Linux computer with no `/dev/kvm`, which falls back to
+  plain `tcg` — and that is exactly what the test machines are, which is why
+  the tests stayed green. **Found by running v0.4.0 on a real computer**,
+  which is the one thing no amount of test coverage here could do.
+
+  Two tests now cover it: one asserts the accelerator list has no commas on
+  every kind of host, the other that every `-machine` property is a
+  `key=value` pair, built from the real accelerator values rather than copies
+  of them.
+
 ## [0.4.0] – 2026-12-15
 
 **Beta.** The program erases the drive you point it at and still has not been run on
@@ -321,7 +345,8 @@ so never point it at a drive whose contents matter.
 Thank you to [@flaviomartil](https://github.com/flaviomartil), the project's first
 external contributor.
 
-[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.1.0...v0.2.0

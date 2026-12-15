@@ -1,4 +1,5 @@
-﻿; Inno Setup 6 script for the Windows installer of Install OS in USB.
+﻿; Inno Setup 6 script (6.3 or newer) for the Windows installer of Install OS
+; in USB.
 ;
 ; Build it through packaging\windows\build.ps1, which freezes the program with
 ; PyInstaller first: this script only packs the folder PyInstaller wrote.  The
@@ -14,6 +15,13 @@
 ;
 ; The file is UTF-8 with a BOM, which is how the compiler knows the Italian
 ; messages are UTF-8.
+
+; ArchitecturesAllowed=x64compatible, below, came with Inno Setup 6.3.  An
+; older compiler stops at that line and says only that the value is invalid,
+; so it is told apart here, where the message can say what is wrong.
+#if Ver < EncodeVer(6, 3, 0)
+  #error This script needs Inno Setup 6.3 or newer (it uses ArchitecturesAllowed=x64compatible) and this compiler is older: update it from https://jrsoftware.org/isdl.php or run packaging\windows\get-innosetup.ps1
+#endif
 
 #define AppName "Install OS in USB"
 #define AppExeName "install-os-in-usb.exe"

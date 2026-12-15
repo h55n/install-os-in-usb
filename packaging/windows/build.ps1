@@ -11,9 +11,10 @@ freezes the program with PyInstaller and writes into dist\:
     install-os-in-usb-<version>-windows-x64.zip   the same folder, zipped (portable)
     install-os-in-usb-<version>-setup.exe         the installer
 
-The installer needs Inno Setup 6 (ISCC.exe), looked for on PATH and in the
-usual install folders.  The CI workflow .github/workflows/package-windows.yml
-runs this same script.
+The installer needs Inno Setup 6.3 or newer (ISCC.exe), looked for on PATH and
+in the usual install folders; get-innosetup.ps1, next to this script, fetches
+the version the releases are built with.  The CI workflow
+.github/workflows/package-windows.yml runs this same script.
 
 .PARAMETER Python
 The Python (3.11 or newer) the build environment is created from.  Use a
@@ -93,10 +94,12 @@ $Iscc = $null
 if (-not $SkipInstaller) {
     $Iscc = Find-Iscc
     if (-not $Iscc) {
-        throw ("Inno Setup 6 not found: ISCC.exe is neither on PATH nor in " +
-            "'Program Files (x86)\Inno Setup 6'.  Install it from " +
-            "https://jrsoftware.org/isdl.php, or pass -SkipInstaller to build " +
-            "only the program folder and the zip.")
+        throw ("Inno Setup not found: ISCC.exe is neither on PATH nor in " +
+            "'Program Files (x86)\Inno Setup 6'.  Install version 6.3 or newer " +
+            "from https://jrsoftware.org/isdl.php, or run " +
+            "packaging\windows\get-innosetup.ps1, which fetches the version the " +
+            "releases are built with; or pass -SkipInstaller to build only the " +
+            "program folder and the zip.")
     }
     Write-Host "Inno Setup: $Iscc"
 }

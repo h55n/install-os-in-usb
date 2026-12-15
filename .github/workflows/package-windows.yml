@@ -60,21 +60,24 @@ jobs:
           echo "version=$package_version" >> "$GITHUB_OUTPUT"
 
       # The runner image ships Inno Setup 6; installing it is only the
-      # fallback for an image that stops doing so.  The Chocolatey package
-      # carries the installer of exactly this version inside it.
+      # fallback for an image that stops doing so.  The compiler builds the
+      # setup program of a release, so the fallback is pinned like every
+      # other input: the script downloads one fixed version from the Inno
+      # Setup project's releases and refuses it unless its SHA-256 is the
+      # one written in the script.
       - name: Make sure Inno Setup 6 is available
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (-not (Test-Path -LiteralPath $iscc)) {
-            choco install innosetup --version 6.7.1 --yes --no-progress
-            if ($LASTEXITCODE -ne 0) { exit 1 }
+            ./packaging/windows/get-innosetup.ps1
+          } else {
+            # ISCC.exe's version resource reads 0.0.0.0, so the version that
+            # builds a release's installer is logged from Chocolatey, which
+            # put it on the image.  Only informative: its exit code must not
+            # decide the step.
+            choco list innosetup --exact
           }
           Write-Host "Inno Setup: $iscc"
-          # ISCC.exe's version resource reads 0.0.0.0, so the version that
-          # builds a release's installer is logged from Chocolatey, which
-          # installed it both on the image and in the fallback above.  Only
-          # informative: its exit code must not decide the step.
-          choco list innosetup --exact
           exit 0
 
       # The same script a developer runs locally, so CI tests the real recipe.

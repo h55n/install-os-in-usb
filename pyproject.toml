@@ -54,6 +54,8 @@ where = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# The PyInstaller spec of the Windows package is Python under another name.
+extend-include = ["*.spec"]
 
 # The rule set is pinned so a new ruff release cannot break CI on its own.
 [tool.ruff.lint]

@@ -37,8 +37,9 @@ VERSION = PYPROJECT["project"]["version"]
 # All three have to agree, and a stale build environment would break that.
 # Compared as versions, not strings: the wheel's metadata holds the normalized
 # spelling (0.4.0rc1 for 0.4.0-rc1).
-import install_os_in_usb  # noqa: E402
 from packaging.version import Version  # noqa: E402
+
+import install_os_in_usb  # noqa: E402
 
 if not (
     Version(installed_version(NAME)) == Version(VERSION) == Version(install_os_in_usb.__version__)

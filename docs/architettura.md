@@ -23,12 +23,12 @@
 | `gui/worker.py` | `QThread` che esegue un backend e riporta i risultati con i segnali. |
 | `core/disks.py` | Rilevazione dei dischi rimovibili (`lsblk` su Linux, `Get-Disk` su Windows) e i controlli che tengono il programma lontano dal disco sbagliato (vedi *Sicurezza dei dischi*). |
 | `core/privileges.py` | Elevazione dei privilegi: `pkexec`/`sudo` su Linux, UAC su Windows; come è stata avviata questa build, per dire come riavviarla da amministratore. |
-| `core/proc.py` | L'unico modo di avviare un programma: su Windows, senza una finestra di console propria. Ogni chiamata a `subprocess` nel pacchetto passa `proc.no_window_flags()`, e un test legge il sorgente e fallisce per ogni chiamata che non lo fa. |
 | `core/unmount.py` | Libera il disco di destinazione prima della scrittura. |
 | `core/esp.py` | Controlla, e ripara, `EFI\BOOT\BOOTX64.EFI` sulla partizione EFI di un disco, per tutte le modalità: i nomi dei bootloader, la catena di shim e l'unica regola per `fbx64.efi` di shim stanno qui. |
 | `core/fatimage.py` | Costruisce l'immagine FAT12 da 1,44 MB con il file di risposte della modalità VM. |
 | `core/hostsettings.py` | Il fuso orario e la lingua di questo computer, da cui il modulo parte invece che da un valore fisso. Non risponde niente quando non riesce a saperlo. |
 | `core/report.py` | L'intestazione del registro salvato con **Salva registro…**. |
+| `core/proc.py` | Avvia i processi figli senza aprire una finestra della console su Windows. |
 | `backends/base.py` | Tipi comuni a tutti i backend: richiesta, impostazioni, errori. |
 | `backends/registry.py` | Quale motore serve quale modalità, e i requisiti di quella modalità. L'interfaccia chiede qui invece di importare i backend uno per uno. |
 | `backends/vm.py` | Il motore QEMU (v0.1). |

@@ -15,5 +15,15 @@ in [`../LICENSE`](../LICENSE), and
 [`../THIRD-PARTY-LICENSES.md`](../THIRD-PARTY-LICENSES.md) says what is
 bundled and how to replace it.
 
-The Debian package bundles nothing, so it carries neither file: it refers to
-`/usr/share/common-licenses` as Debian policy requires.
+`Unicode-3.0.txt` is the Unicode License v3, as published at
+https://www.unicode.org/license.txt. It covers the Unicode CLDR data in
+`src/install_os_in_usb/backends/windows_zones.py` — the time zone table — which
+unlike Qt and CPython is in `src/`, so it travels in **every** artifact: the
+AppImage, the Windows package, the Debian package and the pip wheel alike.
+That licence asks for the copyright *and permission* notice to appear with all
+copies, which is why the whole text is here and not only a link.
+
+The Debian package bundles no third-party *code*, so it carries neither
+GPL-3.0 nor LGPL-3.0: it refers to `/usr/share/common-licenses` as Debian
+policy requires. It does carry the CLDR data, which is why its `copyright`
+file has a stanza of its own for that one module.

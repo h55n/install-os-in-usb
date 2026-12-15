@@ -183,6 +183,8 @@ Invoke-Tool "Copying the licence texts" {
     New-Item -ItemType Directory -Path $LicenceDir -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $Root "licenses\LGPL-3.0.txt") `
         -Destination $LicenceDir -Force
+    Copy-Item -LiteralPath (Join-Path $Root "licenses\Unicode-3.0.txt") `
+        -Destination $LicenceDir -Force
 }
 
 $Zip = Join-Path $Dist "$Name-$Version-windows-x64.zip"

@@ -765,6 +765,33 @@ def test_linux_isos_are_not_taken_for_windows(tmp_path, label):
     assert not vm.looks_like_windows_iso(iso_with_label(tmp_path / "l.iso", label))
 
 
+@pytest.mark.parametrize(
+    ("label", "other"),
+    [
+        ("CCCOMA_X64FRE_IT-IT_DV9", ""), ("ESD-ISO", ""), ("Ubuntu 24.04 LTS amd64", ""),
+        ("CCCOMA_X86FRE_IT-IT_DV9", "X86"), ("CCCOMA_A64FRE_EN-US_DV9", "A64"),
+        ("CPBA_ARM64FRE_EN-US_DV9", "ARM64"),
+    ],
+)
+def test_the_label_says_when_a_windows_iso_is_not_x64(tmp_path, label, other):
+    assert vm.other_architecture(iso_with_label(tmp_path / "w.iso", label)) == other
+
+
+def test_vm_mode_warns_about_an_iso_for_another_architecture(patched_vm, monkeypatch, tmp_path):
+    # The virtual machine is x64: such an installer will not start, and the
+    # amd64 answer file would be for nobody.  Said before the wait, not after.
+    monkeypatch.setattr(vm, "looks_like_windows_iso", REAL_WINDOWS_DETECTION)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    messages: list[str] = []
+    iso = iso_with_label(tmp_path / "arm.iso", "CCCOMA_A64FRE_EN-US_DV9")
+    patched_vm.run(make_request(iso), lambda p, m: messages.append(m))
+    assert any("altra architettura (A64)" in m for m in messages)
+    messages.clear()
+    iso = iso_with_label(tmp_path / "x64.iso", "CCCOMA_X64FRE_EN-US_DV9")
+    patched_vm.run(make_request(iso), lambda p, m: messages.append(m))
+    assert not any("altra architettura" in m for m in messages)
+
+
 def test_a_file_that_is_not_an_iso_is_not_windows(fake_iso):
     assert vm.iso_volume_label(fake_iso) == ""
     assert not vm.looks_like_windows_iso(fake_iso)

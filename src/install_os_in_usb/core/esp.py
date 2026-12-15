@@ -23,9 +23,12 @@ when the removable path is missing, copies the installed loader there:
 
 An existing ``BOOTX64.EFI`` is never touched: it is what the installer chose.
 Neither is anything else already in ``EFI/BOOT``: files are only ever added.
-Everything here is best effort and reports instead of raising - the
-installation has already happened, and a failed check must not turn it into
-an error.
+What VM mode calls (:func:`check_fallback_loader`) is best effort and reports
+instead of raising - the installation has already happened inside the virtual
+machine, and a failed check must not turn it into an error.  A backend that
+writes the ESP itself calls :func:`check_removable_loader`, which does raise:
+there the drive is the program's own work, and a drive that would not start
+is its failure to report.
 """
 
 from __future__ import annotations

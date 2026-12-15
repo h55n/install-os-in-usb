@@ -79,6 +79,8 @@ _PRO_RE = re.compile(r"\bpro$", re.IGNORECASE)
 # How DISM reports an image's architecture: the PROCESSOR_ARCHITECTURE_*
 # number, as the name answer files and Windows itself use for it.
 IMAGE_ARCHITECTURES: dict[int, str] = {0: "x86", 5: "arm", 6: "ia64", 9: "amd64", 12: "arm64"}
+# The same, should a DISM ever answer with a word instead of the number.
+_ARCHITECTURE_NAMES: dict[str, str] = {"x64": "amd64", "x86_64": "amd64", "i386": "x86"}
 _ARCHITECTURE_LABELS: dict[str, str] = {
     "x86": "a 32 bit (x86)",
     "arm": "ARM a 32 bit",
@@ -240,8 +242,9 @@ def parse_languages(output: str) -> tuple[list[str], str]:
 def parse_architecture(output: str) -> str:
     """The image's architecture from ``Get-WindowsImage -Index``.
 
-    ``"amd64"``, ``"arm64"``, ``"x86"``...; the bare number for one this
-    program has no name for; an empty string when DISM did not report it.
+    ``"amd64"``, ``"arm64"``, ``"x86"``...; for a value this program has no
+    name for, the value itself, which is then refused as "not amd64"; an
+    empty string only when DISM reported nothing at all.
     """
     try:
         data = json.loads(output) if output.strip() else {}
@@ -250,9 +253,16 @@ def parse_architecture(output: str) -> str:
     if isinstance(data, list):
         data = data[0] if data else {}
     code = data.get("Architecture")
-    if isinstance(code, bool) or not isinstance(code, int):
+    if code is None or isinstance(code, bool):
         return ""
-    return IMAGE_ARCHITECTURES.get(code, str(code))
+    # DISM gives the number.  A word, or the number as text, must not open
+    # the guard by being unexpected: anything that is there is compared.
+    text = str(code).strip().lower()
+    if not text:
+        return ""
+    if text.isdigit():
+        return IMAGE_ARCHITECTURES.get(int(text), text)
+    return _ARCHITECTURE_NAMES.get(text, text)
 
 
 def require_supported_architecture(architecture: str) -> None:
@@ -486,7 +496,7 @@ class WindowsOfflineBackend:
         progress(None, f"Edizione: {chosen.name} (indice {chosen.index}).")
         details = self._image_details(image, chosen.index)
         # Before the drive is touched: see require_supported_architecture().
-        require_supported_architecture(parse_architecture(details))
+        self._check_architecture(details, progress)
         languages, default_language = parse_languages(details)
         account = account_settings(request, languages, default_language)
         progress(None, f"Lingua di Windows: {account.ui_language}.")
@@ -645,6 +655,19 @@ class WindowsOfflineBackend:
             )
         )
 
+    @staticmethod
+    def _check_architecture(details: str, progress: ProgressCallback) -> None:
+        architecture = parse_architecture(details)
+        require_supported_architecture(architecture)
+        if not architecture:
+            # Let through, but not in silence: silence is what #30 was about.
+            progress(
+                None,
+                "Attenzione: DISM non ha indicato l'architettura dell'immagine. Il "
+                "programma la tratta come x64; se non lo è, Windows ignorerà il file di "
+                "risposte (niente account locale, dischi interni degli altri PC online).",
+            )
+
     def _image_details(self, image: str, index: int) -> str:
         """One edition's details as JSON, for the ``parse_*`` functions.
 
@@ -687,35 +710,47 @@ class WindowsOfflineBackend:
         """Give the letters back, close the ISO, remove the work directory.
 
         Reports instead of raising: a failure to tidy up must not mask the
-        result of the installation.
+        result of the installation.  The lines are collected and handed to
+        ``progress`` at the end: it is the caller's callback, and one that
+        raised half way would leave the ISO mounted and the work directory
+        behind.
         """
+        report: list[str] = []
         self._cleaning = True
-        if self._letters and self._workdir:
+        try:
+            self._release_letters(report)
+        finally:
             try:
-                self._diskpart(remove_letters_script(self._letters))
-            except BackendError as exc:
-                progress(None, f"Attenzione: lettere di unità non rimosse: {exc}")
-            # Every removal line is "noerr", so diskpart cannot say which
-            # one failed: look instead.
-            left = [letter for letter in self._letters if os.path.exists(f"{letter}:\\")]
-            if left:
-                progress(
-                    None,
-                    "Attenzione: restano assegnate le lettere "
-                    + ", ".join(f"{letter}:" for letter in left)
-                    + ". Spariranno scollegando il disco.",
-                )
-        if self._mounted_iso:
-            quoted = self._mounted_iso.replace("'", "''")
-            try:
-                self._powershell(f"Dismount-DiskImage -ImagePath '{quoted}' | Out-Null")
-            except BackendError as exc:
-                progress(None, f"Attenzione: la ISO è rimasta aperta: {exc}")
-        if self._workdir:
-            shutil.rmtree(self._workdir, ignore_errors=True)
-        self._cleaning = False
-        self._workdir = None
-        self._mounted_iso = None
-        self._letters = []
-        self._process = None
+                if self._mounted_iso:
+                    quoted = self._mounted_iso.replace("'", "''")
+                    try:
+                        self._powershell(f"Dismount-DiskImage -ImagePath '{quoted}' | Out-Null")
+                    except BackendError as exc:
+                        report.append(f"Attenzione: la ISO è rimasta aperta: {exc}")
+            finally:
+                if self._workdir:
+                    shutil.rmtree(self._workdir, ignore_errors=True)
+                self._cleaning = False
+                self._workdir = None
+                self._mounted_iso = None
+                self._letters = []
+                self._process = None
+        for line in report:
+            progress(None, line)
 
+    def _release_letters(self, report: list[str]) -> None:
+        if not (self._letters and self._workdir):
+            return
+        try:
+            self._diskpart(remove_letters_script(self._letters))
+        except BackendError as exc:
+            report.append(f"Attenzione: lettere di unità non rimosse: {exc}")
+        # Every removal line is "noerr", so diskpart cannot say which one
+        # failed: look instead.
+        left = [letter for letter in self._letters if os.path.exists(f"{letter}:\\")]
+        if left:
+            report.append(
+                "Attenzione: restano assegnate le lettere "
+                + ", ".join(f"{letter}:" for letter in left)
+                + ". Spariranno scollegando il disco."
+            )

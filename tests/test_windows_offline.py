@@ -177,9 +177,67 @@ def test_parse_architecture_names_disms_numbers(code, name):
 def test_parse_architecture_is_empty_when_dism_does_not_say():
     assert wo.parse_architecture(json.dumps({"Languages": ["it-IT"]})) == ""
     assert wo.parse_architecture(json.dumps({"Architecture": None})) == ""
+    assert wo.parse_architecture(json.dumps({"Architecture": ""})) == ""
     assert wo.parse_architecture("") == ""
     with pytest.raises(BackendError, match="illeggibili"):
         wo.parse_architecture("Get-WindowsImage : accesso negato")
+
+
+@pytest.mark.parametrize(
+    ("value", "name"),
+    [("arm64", "arm64"), ("ARM64", "arm64"), ("x64", "amd64"), ("amd64", "amd64"),
+     ("12", "arm64"), ("9", "amd64"), ("x86", "x86"), ("riscv64", "riscv64"), (12.0, "12.0")],
+)
+def test_an_architecture_that_is_not_the_expected_number_is_still_read(value, name):
+    # DISM gives a number.  If one day it gives a word, the guard must not
+    # open because the value was unexpected: "arm64" as text is still arm64.
+    assert wo.parse_architecture(json.dumps({"Architecture": value})) == name
+
+
+@pytest.mark.parametrize("value", ["arm64", "12", "riscv64", 12.0])
+def test_an_unexpected_architecture_value_cannot_slip_past_the_guard(orchestration, value):
+    orchestration["image_details"]["Architecture"] = value
+    with pytest.raises(BackendError, match="immagine di Windows è per processori"):
+        run_collecting(orchestration)
+    assert orchestration["diskpart"] == []
+
+
+def test_an_image_that_does_not_say_its_architecture_is_let_through_out_loud(orchestration):
+    del orchestration["image_details"]["Architecture"]
+    code, events = run_collecting(orchestration)
+    assert code == 0
+    said = [text for _, text in events if "non ha indicato l'architettura" in text]
+    assert len(said) == 1 and "x64" in said[0]
+
+
+def test_a_known_architecture_is_not_commented_on(orchestration):
+    _, events = run_collecting(orchestration)
+    assert not any("architettura" in text for _, text in events)
+
+
+def test_cleanup_finishes_when_the_progress_callback_raises(orchestration, monkeypatch):
+    # The ISO stays mounted and the work directory stays behind if reporting
+    # a problem half way through the cleanup can stop the cleanup.
+    backend = orchestration["backend"]
+    faked = backend._powershell
+
+    def powershell(script):
+        if "Dismount-DiskImage" in script:
+            raise BackendError("il file è in uso")
+        return faked(script)
+
+    monkeypatch.setattr(backend, "_powershell", powershell)
+    removed: list[str] = []
+    monkeypatch.setattr(wo.shutil, "rmtree", lambda path, **k: removed.append(path))
+
+    def progress(percent, text):
+        if "ISO è rimasta aperta" in text:
+            raise RuntimeError("la finestra è stata chiusa")
+
+    with pytest.raises(RuntimeError, match="finestra"):
+        backend.run(orchestration["request"], progress)
+    assert len(removed) == 1
+    assert backend._workdir is None and backend._mounted_iso is None and backend._letters == []
 
 
 def test_only_the_architecture_the_answer_file_is_written_for_is_accepted():

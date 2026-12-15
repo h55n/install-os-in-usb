@@ -107,6 +107,8 @@ SWTPM_START_TIMEOUT = 5.0
 # Volume labels of Microsoft's ISOs (CCCOMA_X64FRE_IT-IT_DV9, CPBA_X64FRE...)
 # and of the ones the Media Creation Tool writes (ESD-ISO).
 _WINDOWS_LABEL_RE = re.compile(r"(X64|X86|A64|ARM64)FREV?_|^ESD-ISO$|^CCCOMA_|^CPBA_|^CCSA_")
+# The same labels name the architecture: X64FRE, X86FRE, A64FRE (arm64).
+_OTHER_ARCHITECTURE_LABEL_RE = re.compile(r"(X86|A64|ARM64)FREV?_")
 # Files only a Windows installation medium has.
 _WINDOWS_FILES = ("sources/install.wim", "sources/install.esd", "sources/boot.wim", "bootmgr")
 # Where the ISO9660 primary volume descriptor keeps the volume label.
@@ -234,14 +236,28 @@ def iso_volume_label(iso_path: str) -> str:
     return descriptor[_LABEL_SLICE].decode("ascii", "replace").strip()
 
 
+def other_architecture(iso_path: str) -> str:
+    """``"X86"``, ``"A64"``... when the label says the ISO is not x64, else ``""``.
+
+    VM mode has no check like offline Windows mode's, and needs none to be
+    safe: the virtual machine is x86-64 with 64-bit UEFI firmware, which
+    starts neither an arm64 nor a 32-bit Windows installer, so the amd64
+    answer file is never left unread by a Windows that got installed.  The
+    label is only read to say so before the user waits for a boot that will
+    not happen.
+    """
+    match = _OTHER_ARCHITECTURE_LABEL_RE.search(iso_volume_label(iso_path).upper())
+    return match.group(1) if match else ""
+
+
 def looks_like_windows_iso(iso_path: str) -> bool:
     """True for a Windows installation medium.
 
     Microsoft's ISOs keep their files in UDF and often show only a README in
     the ISO9660 tree, so the volume label is checked first and the tree only
-    as a second opinion.  The tree is read without refusing files over
-    4 GiB: on a current image ``sources/install.wim`` is one, and it is the
-    very file being looked for.
+    as a second opinion.  The tree is read for its names only, which does not
+    refuse files over 4 GiB: on a current image ``sources/install.wim`` is
+    one, and it is the very file being looked for.
 
     A re-mastered image with its own label and its files only in UDF is
     still not recognised; :meth:`VmBackend._prepare_answers` says so in the
@@ -249,13 +265,13 @@ def looks_like_windows_iso(iso_path: str) -> bool:
     """
     if _WINDOWS_LABEL_RE.search(iso_volume_label(iso_path).upper()):
         return True
-    from install_os_in_usb.backends.linux_offline import iso_index
+    from install_os_in_usb.backends.linux_offline import iso_names
 
     try:
-        entries = iso_index(iso_path, strict=False)
+        names = iso_names(iso_path)
     except BackendError:
         return False
-    return any(name in entries for name in _WINDOWS_FILES)
+    return any(name in names for name in _WINDOWS_FILES)
 
 
 def closing_message(check: esp.BootCheck) -> str:
@@ -626,6 +642,14 @@ class VmBackend:
                 "dispositivo in Windows prima di spostare il disco.",
             )
             return None
+        other = other_architecture(request.iso_path)
+        if other:
+            progress(
+                None,
+                f"Attenzione: dall'etichetta questa ISO di Windows è per un'altra "
+                f"architettura ({other}). La macchina virtuale è un PC x64: "
+                "l'installazione con ogni probabilità non partirà. Usa un'ISO x64.",
+            )
         assert self._workdir is not None
         path = os.path.join(self._workdir, "answers.img")
         fatimage.write_image(

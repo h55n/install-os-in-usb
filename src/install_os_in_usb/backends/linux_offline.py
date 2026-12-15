@@ -234,12 +234,7 @@ def _walk_iso_directory(
             files[path] = (child_extent, child_size)
 
 
-def iso_index(iso_path: str | Path, strict: bool = True) -> dict[str, tuple[int, int]]:
-    """Return ``{path: (extent, size)}`` for every file in an ISO9660 image.
-
-    ``strict=False`` lists files over 4 GiB instead of refusing the image;
-    their entry is not something :func:`extract_iso_file` can use.
-    """
+def _read_iso_tree(iso_path: str | Path, strict: bool) -> dict[str, tuple[int, int]]:
     try:
         with open(iso_path, "rb") as handle:
             handle.seek(16 * SECTOR_SIZE)
@@ -255,6 +250,25 @@ def iso_index(iso_path: str | Path, strict: bool = True) -> dict[str, tuple[int,
     except OSError as exc:
         raise BackendError(f"Impossibile aprire la ISO: {exc}") from exc
     return files
+
+
+def iso_index(iso_path: str | Path) -> dict[str, tuple[int, int]]:
+    """Return ``{path: (extent, size)}`` for every file in an ISO9660 image.
+
+    Refuses an image holding a file over 4 GiB: such a file is in several
+    extents, and one ``(extent, size)`` could only describe its first piece.
+    """
+    return _read_iso_tree(iso_path, strict=True)
+
+
+def iso_names(iso_path: str | Path) -> frozenset[str]:
+    """The lower-case path of every file in an ISO9660 image, large files included.
+
+    For a caller that only asks which files exist.  It returns names and
+    nothing else on purpose: with the extents of a file over 4 GiB in hand,
+    :func:`extract_iso_file` would write its first piece and call it done.
+    """
+    return frozenset(_read_iso_tree(iso_path, strict=False))
 
 
 def iso_entries(iso_path: str | Path) -> list[str]:
@@ -441,6 +455,42 @@ def secure_boot_available(root: str) -> bool:
     """True when the extracted system carries both a signed shim and a signed GRUB."""
     shim = list(Path(root).glob(SIGNED_SHIM_GLOB))
     return bool(shim) and os.path.isfile(os.path.join(root, SIGNED_GRUB))
+
+
+def removable_loader_is_shim(root: str, esp_root: str) -> bool:
+    """True when ``EFI/BOOT/BOOTX64.EFI`` is the extracted system's signed shim.
+
+    Decided from the files, not from what grub-install was asked: it copies
+    the signed shim there byte for byte, so the two files either are the same
+    or the loader is something else.  That holds whichever way grub-install
+    chose its mode - told to, or by its own default.
+    """
+    installed = esp.esp_files(esp_root).get(esp.REMOVABLE_PATH.lower())
+    if installed is None:
+        return False
+    loader = os.path.join(esp_root, *installed.split("/"))
+    try:
+        return any(_same_bytes(loader, shim) for shim in Path(root).glob(SIGNED_SHIM_GLOB))
+    except OSError:
+        return False
+
+
+def _same_bytes(first: str | Path, second: str | Path) -> bool:
+    """True when the two files have the same content.
+
+    Read and compared here rather than with ``filecmp.cmp``, which remembers
+    its answers by size and modification time: two different files of the
+    same size written in the same instant would be "equal" from its cache.
+    """
+    if os.path.getsize(first) != os.path.getsize(second):
+        return False
+    with open(first, "rb") as one, open(second, "rb") as other:
+        while True:
+            chunk = one.read(_READ_CHUNK)
+            if chunk != other.read(_READ_CHUNK):
+                return False
+            if not chunk:
+                return True
 
 
 SECURE_BOOT_OPTION = "--uefi-secure-boot"
@@ -1119,9 +1169,16 @@ class LinuxOfflineBackend:
 
         esp_root = os.path.join(root, ESP_MOUNT.lstrip("/"))
         progress(92, "Controllo dell'avvio su altri PC…")
-        # Asked for explicitly, BOOTX64.EFI is shim; with no signed binaries
-        # it cannot be; left to grub-install's own default, nobody can say.
-        shim = True if explicit else None if signed else False
+        # Whatever was asked and whatever grub-install decided, the file on
+        # the ESP says which it is; and when it is shim, the check below
+        # wants the GRUB it starts next to it.
+        shim = removable_loader_is_shim(root, esp_root)
+        if explicit and not shim:
+            progress(
+                None,
+                "Attenzione: grub-install non ha messo shim in EFI/BOOT/BOOTX64.EFI. Su un "
+                "PC con Secure Boot attivo la chiavetta non si avvierà.",
+            )
         self._check_removable_loader(esp_root, progress, shim=shim)
 
     def _grub_install_has_secure_boot(self, root: str, progress: ProgressCallback) -> bool:
@@ -1175,27 +1232,47 @@ class LinuxOfflineBackend:
         return any(os.path.ismount(path) for path in dict.fromkeys(candidates))
 
     def _cleanup(self, progress: ProgressCallback, disk_device: str) -> None:
-        """Sync, unmount everything safely, give the disk back and remove the work dir."""
-        self._sync()
+        """Sync, unmount everything safely, give the disk back and remove the work dir.
+
+        The steps report into a list and the list goes to ``progress`` at the
+        end.  ``progress`` is the caller's, a GUI callback crossing a thread
+        boundary: called along the way, one that raised would stop the
+        cleanup there, with the disk not given back and a work directory of
+        several gigabytes left behind.  Each step also runs whatever the one
+        before it did.
+        """
+        report: list[str] = []
         unmount_failed = False
         checked_mounts: list[str] = []
-        while self._mounts:
-            target = self._mounts.pop()
-            checked_mounts.append(target)
-            if not self._unmount(target):
-                unmount_failed = True
-                progress(None, f"Attenzione: impossibile smontare {target}.")
-        self._sync()
-        for line in unmount.restore_disk(disk_device):
+        try:
+            self._sync()
+            while self._mounts:
+                target = self._mounts.pop()
+                checked_mounts.append(target)
+                if not self._unmount(target):
+                    unmount_failed = True
+                    report.append(f"Attenzione: impossibile smontare {target}.")
+            self._sync()
+        finally:
+            try:
+                report += unmount.restore_disk(disk_device)
+            finally:
+                self._remove_workdir(report, unmount_failed, checked_mounts)
+                self._workdir = None
+                self._process = None
+        for line in report:
             progress(None, line)
-        if self._workdir and os.path.isdir(self._workdir):
-            if unmount_failed or self._has_active_mounts(checked_mounts):
-                progress(
-                    None,
-                    f"Attenzione: cartella di lavoro {self._workdir} non rimossa "
-                    "perché almeno un punto di mount è ancora attivo.",
-                )
-            else:
-                shutil.rmtree(self._workdir, ignore_errors=True)
-        self._workdir = None
-        self._process = None
+
+    def _remove_workdir(
+        self, report: list[str], unmount_failed: bool, checked_mounts: Sequence[str]
+    ) -> None:
+        if not self._workdir or not os.path.isdir(self._workdir):
+            return
+        # self._mounts is only non-empty here if unmounting was cut short.
+        if unmount_failed or self._mounts or self._has_active_mounts(checked_mounts):
+            report.append(
+                f"Attenzione: cartella di lavoro {self._workdir} non rimossa "
+                "perché almeno un punto di mount è ancora attivo."
+            )
+        else:
+            shutil.rmtree(self._workdir, ignore_errors=True)

@@ -1,10 +1,11 @@
-"""Tests for the version the Debian package builder gives a package.
+"""Tests for the Debian package builder, asked of dpkg itself.
 
 ``packaging/linux/deb/build_deb.py`` is not part of the installed program, so
 it is loaded from its file.  What matters here is issue #41: a pre-release
-must become a package that dpkg sorts *before* the final version, and the
-answer to "does it?" is asked of dpkg itself wherever dpkg is installed (the
-Linux CI runners, Debian, Ubuntu); the other tests run everywhere.
+must become a package that dpkg sorts *before* the final version.  Whether it
+does is asked of dpkg wherever dpkg is installed (the Linux CI runners,
+Debian, Ubuntu); the rules for the version itself are in
+``test_packaging_metadata.py`` and run everywhere.
 """
 
 from __future__ import annotations
@@ -35,65 +36,12 @@ def load_builder():
 
 
 build_deb = load_builder()
+debian_version = build_deb.project_metadata.debian_version
 
 
 def dpkg_says(left: str, relation: str, right: str) -> bool:
     result = subprocess.run(["dpkg", "--compare-versions", left, relation, right], check=False)
     return result.returncode == 0
-
-
-@pytest.mark.parametrize("version", ["0.4.0", "1.0", "2", "10.20.30.40"])
-def test_a_final_version_is_packaged_as_it_is(version):
-    assert build_deb.debian_version(version) == version
-
-
-@pytest.mark.parametrize(
-    ("version", "packaged"),
-    [
-        ("0.5.0a1", "0.5.0~a1"),
-        ("0.5.0b2", "0.5.0~b2"),
-        ("0.5.0rc1", "0.5.0~rc1"),
-        ("1.0rc10", "1.0~rc10"),
-        ("0.5.0a0", "0.5.0~a0"),
-    ],
-)
-def test_a_pre_release_gets_the_tilde_debian_writes(version, packaged):
-    assert build_deb.debian_version(version) == packaged
-
-
-@pytest.mark.parametrize(
-    "version",
-    [
-        # No Debian spelling that sorts as PEP 440 does.
-        "0.5.0.dev1",
-        "0.5.0.post1",
-        "0.5.0+local",
-        "0.5.0rc1.dev2",
-        "0.5.0rc1.post1",
-        "1!0.5.0",
-        # Spellings PEP 440 accepts but normalises: the wheel would be named
-        # 0.5.0rc1 and the package something else.
-        "0.5.0-rc1",
-        "0.5.0.rc1",
-        "0.5.0RC1",
-        "0.5.0c1",
-        "0.5.0alpha1",
-        "0.5.0rc",
-        "0.5.0rc01",
-        "0.05.0",
-        "v0.5.0",
-        # Not versions at all.
-        "",
-        "0.5.",
-        "0.5.0~rc1",
-        "0.5.0\n",
-        "0.5.0 ",
-    ],
-)
-def test_a_version_dpkg_cannot_sort_correctly_is_refused(version):
-    with pytest.raises(build_deb.BuildError) as error:
-        build_deb.debian_version(version)
-    assert "0.5.0rc1" in str(error.value)  # the message shows what is accepted
 
 
 @needs_dpkg
@@ -119,7 +67,7 @@ def test_dpkg_sorts_the_packaged_versions_in_the_order_of_pep_440():
         "0.10.0rc1",
         "0.10.0",
     ]
-    packaged = [build_deb.debian_version(version) for version in in_order]
+    packaged = [debian_version(version) for version in in_order]
     for older, newer in itertools.pairwise(packaged):
         assert dpkg_says(older, "lt", newer), f"{older} should sort before {newer}"
 
@@ -151,11 +99,40 @@ def test_the_appstream_release_must_use_the_debian_spelling_too(tmp_path):
     """AppStream orders versions as dpkg does, so its newest <release> is
     compared with the package version, not with the Python one."""
     path = write_metainfo(tmp_path, "org.example.App", "0.5.0~rc1")
-    build_deb.check_metainfo(path, build_deb.debian_version("0.5.0rc1"))
+    build_deb.check_metainfo(path, debian_version("0.5.0rc1"))
 
     path = write_metainfo(tmp_path, "org.example.App", "0.5.0rc1")
     with pytest.raises(build_deb.BuildError, match=r"0\.5\.0~rc1"):
-        build_deb.check_metainfo(path, build_deb.debian_version("0.5.0rc1"))
+        build_deb.check_metainfo(path, debian_version("0.5.0rc1"))
+
+
+def test_the_control_and_copyright_templates_are_filled_from_the_project():
+    """Maintainer, publisher and homepage are pyproject.toml's, not a second
+    copy kept in the Debian files."""
+    project = build_deb.project_metadata.load()
+    values = {
+        "VERSION": project.debian_version,
+        "MAINTAINER": project.maintainer,
+        "PUBLISHER": project.publisher,
+        "HOMEPAGE": project.homepage,
+    }
+    control = build_deb.render_control(
+        build_deb.read_text(build_deb.HERE / "control.in"), {**values, "INSTALLED_SIZE": "1"}
+    )
+    assert f"\nMaintainer: {project.maintainer}\n" in control
+    assert f"\nHomepage: {project.homepage}\n" in control
+    assert f"\nVersion: {project.debian_version}\n" in control
+
+    template = build_deb.read_text(build_deb.HERE / "copyright.in")
+    text = build_deb.fill("copyright.in", template, values)
+    assert f"\nUpstream-Contact: {project.maintainer}\n" in text
+    assert f"\nSource: {project.homepage}\n" in text
+    assert text.count(f"\nCopyright: 2026 {project.publisher}\n") == 2
+
+
+def test_a_placeholder_without_a_value_stops_the_build():
+    with pytest.raises(build_deb.BuildError, match="@HOMEPAGE@"):
+        build_deb.fill("copyright.in", "Source: @HOMEPAGE@\n", {"VERSION": "1.0"})
 
 
 @needs_dpkg
@@ -167,6 +144,9 @@ def test_a_release_candidate_builds_a_package_that_upgrades_to_the_final(tmp_pat
     release candidate, as they would be in the commit that gets tagged.
     """
     version = "0.5.0rc1"
+    project = build_deb.project_metadata.load()._replace(
+        version=version, debian_version=debian_version(version)
+    )
     wheel = tmp_path / f"install_os_in_usb-{version}-py3-none-any.whl"
     package = ROOT / "src" / "install_os_in_usb"
     with zipfile.ZipFile(wheel, "w") as archive:
@@ -180,18 +160,18 @@ def test_a_release_candidate_builds_a_package_that_upgrades_to_the_final(tmp_pat
     shutil.copy(build_deb.LINUX / f"{app_id}.desktop", linux)
     write_metainfo(linux, app_id, "0.5.0~rc1")
     monkeypatch.setattr(build_deb, "LINUX", linux)
-    monkeypatch.setattr(build_deb, "read_version", lambda: version)
 
-    deb = build_deb.build(wheel, tmp_path / "out")
+    deb = build_deb.build(wheel, tmp_path / "out", project)
 
     assert deb.name == "install-os-in-usb_0.5.0~rc1_all.deb"
-    field = subprocess.run(
-        ["dpkg-deb", "--field", str(deb), "Version"],
+    fields = subprocess.run(
+        ["dpkg-deb", "--field", str(deb), "Version", "Maintainer", "Homepage"],
         check=True,
         capture_output=True,
         text=True,
-    )
-    packaged = field.stdout.strip()
-    assert packaged == "0.5.0~rc1"
-    assert dpkg_says(packaged, "lt", "0.5.0")
-    assert dpkg_says(packaged, "gt", "0.4.0")
+    ).stdout
+    assert "Version: 0.5.0~rc1\n" in fields
+    assert f"Maintainer: {project.maintainer}\n" in fields
+    assert f"Homepage: {project.homepage}\n" in fields
+    assert dpkg_says("0.5.0~rc1", "lt", "0.5.0")
+    assert dpkg_says("0.5.0~rc1", "gt", "0.4.0")

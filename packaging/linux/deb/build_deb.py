@@ -8,7 +8,8 @@ The package carries the modules from the project's wheel, so exactly the files
 PyPI gets (the code and the icon declared as package data), under
 ``/usr/lib/python3/dist-packages``; a launcher in ``/usr/bin``; the desktop
 entry, AppStream metadata and icons from ``packaging/linux``; and the Debian
-copyright file and changelog.
+copyright file and changelog.  The version, the maintainer and the homepage
+come from ``pyproject.toml`` through ``packaging/project_metadata.py``.
 
 Without ``--wheel`` the wheel is built first with ``pip wheel`` and the
 setuptools that is installed, so nothing is downloaded: the workflow installs
@@ -24,7 +25,7 @@ set, dates the changelog entry and every file in the package.
 
 A pre-release is packaged too, under the version Debian writes for it:
 ``0.5.0rc1`` in ``pyproject.toml`` becomes ``0.5.0~rc1`` in the package and in
-the file name (see ``debian_version``).
+the file name (see ``debian_version`` in ``project_metadata.py``).
 """
 
 from __future__ import annotations
@@ -43,7 +44,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
@@ -54,8 +54,6 @@ LINUX = ROOT / "packaging" / "linux"
 
 PACKAGE = "install-os-in-usb"
 MODULE = "install_os_in_usb"
-MAINTAINER = "Hacking Labs APS <info@hackinglabs.it>"
-HOMEPAGE = "https://github.com/hackinglabs-stack/install-os-in-usb"
 
 SITE_PACKAGES = "usr/lib/python3/dist-packages"
 DOC_DIR = f"usr/share/doc/{PACKAGE}"
@@ -84,52 +82,20 @@ class BuildError(Exception):
     """A problem that stops the build, reported in one line."""
 
 
-# A final version, or one with a pre-release suffix, spelled the way PEP 440
-# normalises it and setuptools writes it in the wheel's name: 0.5.0, 0.5.0a1,
-# 0.5.0b2, 0.5.0rc1.
-PACKAGED_VERSION = re.compile(
-    r"(?P<release>(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*)"
-    r"(?:(?P<stage>a|b|rc)(?P<number>0|[1-9][0-9]*))?"
-)
+def load_project_metadata():
+    """``packaging/project_metadata.py``, the one reader of pyproject.toml.
 
-
-def read_version() -> str:
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    return data["project"]["version"]
-
-
-def debian_version(version: str) -> str:
-    """The project's version as dpkg has to read it: ``0.5.0rc1`` -> ``0.5.0~rc1``.
-
-    dpkg sorts ``0.5.0rc1`` after ``0.5.0``, so a release candidate packaged
-    under its Python spelling would never be upgraded to the final version.
-    A tilde sorts before everything, the end of the version included, which is
-    how Debian writes a pre-release: ``0.5.0~a1`` < ``0.5.0~b1`` < ``0.5.0~rc1``
-    < ``0.5.0``, the same order PEP 440 gives them.
-
-    The other way out of issue #41 was not to build a package when GitHub
-    marks the release as a pre-release.  This project publishes its betas
-    that way with a final version number (v0.2.0 and v0.4.0 both), so that
-    rule would have left every release so far without a .deb.
-
-    Only what sorts the same in both worlds is translated.  A ``.dev`` release
-    comes before the alphas in PEP 440, but ``~dev`` sorts after ``~a`` and
-    ``~b``; ``.post`` and ``+local`` have no Debian spelling that holds
-    against every other version either.  Those are refused, as is a spelling
-    PEP 440 would normalise (``0.5.0-rc1``), because the wheel's name and the
-    program's ``--version`` have to agree with the package letter for letter.
+    Loaded from its file: ``packaging`` is a folder of scripts, and putting it
+    on ``sys.path`` as a package would hide the PyPI library of that name.
     """
-    match = PACKAGED_VERSION.fullmatch(version)
-    if match is None:
-        raise BuildError(
-            f"version {version}: only a final version (0.5.0) or a pre-release "
-            "written as PEP 440 normalises it (0.5.0a1, 0.5.0b1, 0.5.0rc1) can be "
-            "packaged; .dev, .post and +local versions have no Debian spelling "
-            "that dpkg sorts the same way"
-        )
-    if match["stage"] is None:
-        return version
-    return f"{match['release']}~{match['stage']}{match['number']}"
+    path = ROOT / "packaging" / "project_metadata.py"
+    spec = importlib.util.spec_from_file_location("project_metadata", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+project_metadata = load_project_metadata()
 
 
 def read_text(path: Path) -> str:
@@ -249,7 +215,7 @@ def write(stage: Path, relative: str, content: bytes | str) -> None:
     target.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
 
 
-def changelog(version: str, when: datetime.datetime) -> bytes:
+def changelog(project, when: datetime.datetime) -> bytes:
     """A one-entry Debian changelog, compressed as lintian expects.
 
     The version carries no Debian revision (the file is named
@@ -259,13 +225,14 @@ def changelog(version: str, when: datetime.datetime) -> bytes:
     dh_compress does.  ``GzipFile`` rather than ``gzip.compress``, whose
     header changes between Python versions.
     """
+    version = project.debian_version
     text = (
         f"{PACKAGE} ({version}) unstable; urgency=medium\n"
         "\n"
         f"  * Release {version}. The changes are listed in CHANGELOG.md at\n"
-        f"    {HOMEPAGE}\n"
+        f"    {project.homepage}\n"
         "\n"
-        f" -- {MAINTAINER}  {email.utils.format_datetime(when)}\n"
+        f" -- {project.maintainer}  {email.utils.format_datetime(when)}\n"
     )
     buffer = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, compresslevel=9, mtime=0) as out:
@@ -291,15 +258,22 @@ def md5sums(stage: Path) -> str:
     return "".join(lines)
 
 
-def render_control(template: str, values: dict[str, str]) -> str:
-    """DEBIAN/control from control.in: comments dropped, placeholders filled,
-    folded relationship fields joined on one line."""
-    text = "\n".join(line for line in template.splitlines() if not line.startswith("#"))
+def fill(name: str, template: str, values: dict[str, str]) -> str:
+    """A template with its ``@NAME@`` placeholders replaced."""
+    text = template
     for key, value in values.items():
         text = text.replace(f"@{key}@", value)
     leftover = re.search(r"@[A-Z_]+@", text)
     if leftover:
-        raise BuildError(f"control.in: no value for {leftover.group(0)}")
+        raise BuildError(f"{name}: no value for {leftover.group(0)}")
+    return text
+
+
+def render_control(template: str, values: dict[str, str]) -> str:
+    """DEBIAN/control from control.in: comments dropped, placeholders filled,
+    folded relationship fields joined on one line."""
+    text = "\n".join(line for line in template.splitlines() if not line.startswith("#"))
+    text = fill("control.in", text, values)
 
     fields: list[list[str]] = []
     for line in text.splitlines():
@@ -332,13 +306,23 @@ def normalise(stage: Path, epoch: int) -> None:
         os.utime(path, (epoch, epoch))
 
 
-def build(wheel: Path | None, output: Path) -> Path:
+def build(wheel: Path | None, output: Path, project=None) -> Path:
     if shutil.which("dpkg-deb") is None:
         raise BuildError("dpkg-deb not found: build the package on Debian or Ubuntu")
-    version = read_version()
+    if project is None:
+        project = project_metadata.load()
     # The wheel and the program carry the Python spelling; everything dpkg and
     # AppStream read carries the Debian one.  They differ for a pre-release only.
-    package_version = debian_version(version)
+    version = project.version
+    package_version = project.debian_version
+    # Who maintains the package and where it lives, for the control and
+    # copyright files: pyproject.toml's authors and urls.
+    values = {
+        "VERSION": package_version,
+        "MAINTAINER": project.maintainer,
+        "PUBLISHER": project.publisher,
+        "HOMEPAGE": project.homepage,
+    }
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH") or time.time())
     when = datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC)
 
@@ -375,12 +359,13 @@ def build(wheel: Path | None, output: Path) -> Path:
             f"{ICON_DIR}/scalable/apps/{app_id}.svg",
             (resources / "icon.svg").read_bytes(),
         )
-        write(stage, f"{DOC_DIR}/copyright", read_text(HERE / "copyright"))
-        write(stage, f"{DOC_DIR}/changelog.gz", changelog(package_version, when))
+        copyright_text = fill("copyright.in", read_text(HERE / "copyright.in"), values)
+        write(stage, f"{DOC_DIR}/copyright", copyright_text)
+        write(stage, f"{DOC_DIR}/changelog.gz", changelog(project, when))
 
         control = render_control(
             read_text(HERE / "control.in"),
-            {"VERSION": package_version, "INSTALLED_SIZE": str(installed_size(stage))},
+            {**values, "INSTALLED_SIZE": str(installed_size(stage))},
         )
         write(stage, "DEBIAN/control", control)
         write(stage, "DEBIAN/md5sums", md5sums(stage))
@@ -411,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         deb = build(args.wheel.resolve() if args.wheel else None, args.output.resolve())
-    except (BuildError, subprocess.CalledProcessError) as error:
+    except (BuildError, project_metadata.MetadataError, subprocess.CalledProcessError) as error:
         print(f"build_deb: {error}", file=sys.stderr)
         return 1
     print(deb)

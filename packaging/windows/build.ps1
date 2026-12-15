@@ -104,13 +104,18 @@ if (-not $SkipInstaller) {
     Write-Host "Inno Setup: $Iscc"
 }
 
-$Version = Invoke-Tool "Reading the version from pyproject.toml (needs Python 3.11 or newer)" {
-    & $Python -I -c "import sys, tomllib; print(tomllib.load(open(sys.argv[1], 'rb'))['project']['version'])" (Join-Path $Root "pyproject.toml")
+# The version and the project's address, from the one place all three
+# packages read pyproject.toml through; it also refuses a version that cannot
+# be packaged.
+$Metadata = Join-Path $Root "packaging\project_metadata.py"
+$Fields = @(Invoke-Tool "Reading the version from pyproject.toml (needs Python 3.11 or newer)" {
+    & $Python -I $Metadata version homepage
+})
+if ($Fields.Count -ne 2) {
+    throw "project_metadata.py printed $($Fields.Count) lines, expected the version and the homepage"
 }
-if (-not $Version) {
-    throw "No version found in pyproject.toml"
-}
-$Version = ([string]$Version).Trim()
+$Version = ([string]$Fields[0]).Trim()
+$Homepage = ([string]$Fields[1]).Trim()
 Write-Host "Building $Name $Version"
 
 Invoke-Tool "Creating the build environment" {
@@ -136,9 +141,7 @@ Invoke-Tool "Building the project wheel" {
     & $VenvPython -m pip wheel --disable-pip-version-check --no-input --no-deps `
         --no-build-isolation --wheel-dir $WheelDir $Root
 }
-# The folder was emptied above, so the one wheel in it is this build's.  (Its
-# name carries the normalized version, which may be spelled differently from
-# pyproject.toml's, e.g. 0.4.0rc1 for 0.4.0-rc1; the spec compares the two.)
+# The folder was emptied above, so the one wheel in it is this build's.
 $Wheel = @(Get-ChildItem -LiteralPath $WheelDir -Filter "install_os_in_usb-*.whl")
 if ($Wheel.Count -ne 1) {
     throw "Expected one install_os_in_usb wheel in $WheelDir, found $($Wheel.Count)"
@@ -238,7 +241,8 @@ if (-not $SkipInstaller) {
         Remove-Item -LiteralPath $Setup -Force
     }
     Invoke-Tool "Building the installer with Inno Setup" {
-        & $Iscc /Qp "/DAppDir=$AppDir" "/DOutDir=$Dist" (Join-Path $Here "installer.iss")
+        & $Iscc /Qp "/DAppDir=$AppDir" "/DOutDir=$Dist" "/DAppURL=$Homepage" `
+            (Join-Path $Here "installer.iss")
     }
     if (-not (Test-Path -LiteralPath $Setup)) {
         throw "Inno Setup did not produce $Setup"

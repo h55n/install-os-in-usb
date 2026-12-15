@@ -214,11 +214,8 @@ bundled_pip() {
     "$python" -I -m pip "$@"
 }
 
-version=$("$python" -I -c '
-import sys, tomllib
-with open(sys.argv[1], "rb") as f:
-    print(tomllib.load(f)["project"]["version"])
-' "$repo/pyproject.toml")
+# The version, read and checked where all three packages read it.
+version=$("$python" -I "$repo/packaging/project_metadata.py" version)
 echo "Building install-os-in-usb $version"
 
 # The build backend comes from the pinned file rather than from pip's build

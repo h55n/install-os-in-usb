@@ -1,13 +1,14 @@
 # Template of DEBIAN/control, filled in by build_deb.py.
 #
 # Lines starting with "#" are dropped before the file goes into the package,
-# so comments may sit inside a field. @VERSION@ and @INSTALLED_SIZE@ are
-# replaced at build time; the folded Depends and Recommends are joined on one
+# so comments may sit inside a field. @VERSION@, @INSTALLED_SIZE@, @MAINTAINER@
+# and @HOMEPAGE@ are replaced at build time, the last two with what
+# pyproject.toml says; the folded Depends and Recommends are joined on one
 # line.
 Package: install-os-in-usb
 Version: @VERSION@
 Architecture: all
-Maintainer: Hacking Labs APS <info@hackinglabs.it>
+Maintainer: @MAINTAINER@
 Installed-Size: @INSTALLED_SIZE@
 # The interface needs PySide6 6.6 or later, as pyproject.toml says. Debian 13
 # and Ubuntu 26.04 LTS have it; Ubuntu 24.04 has no PySide6 packages at all,
@@ -53,7 +54,7 @@ Recommends:
  udisks2
 Section: admin
 Priority: optional
-Homepage: https://github.com/hackinglabs-stack/install-os-in-usb
+Homepage: @HOMEPAGE@
 Description: install Windows or Linux on an external USB drive
  Install OS in USB installs a complete operating system on an external USB
  drive, so the drive can be carried around and started on another PC. It is

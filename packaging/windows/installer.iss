@@ -9,6 +9,10 @@
 ; Both paths can be overridden on the ISCC command line:
 ;   /DAppDir=<folder>   the PyInstaller output (default: dist\install-os-in-usb)
 ;   /DOutDir=<folder>   where the setup program is written (default: dist)
+; and one value has to be given there, as build.ps1 does:
+;   /DAppURL=<address>  the project's home page, from pyproject.toml
+; The publisher and the copyright line are read from the executable, like the
+; version; they too come from pyproject.toml, through the PyInstaller spec.
 ;
 ; QEMU is not bundled: the virtual-machine mode looks for it at run time, and
 ; the last page offers to open its download page.
@@ -25,8 +29,9 @@
 
 #define AppName "Install OS in USB"
 #define AppExeName "install-os-in-usb.exe"
-#define AppPublisher "Hacking Labs APS"
-#define AppURL "https://github.com/hackinglabs-stack/install-os-in-usb"
+#ifndef AppURL
+  #error Pass /DAppURL=<the project's home page>, or build with packaging\windows\build.ps1, which takes it from pyproject.toml
+#endif
 ; The mutex the running program holds: launcher.py creates it under this name.
 #define AppMutexName "InstallOsInUsb-5AAC8154-F946-467E-842C-EE9489D65EEB"
 
@@ -45,6 +50,11 @@
 #define AppVersionNumbers GetVersionNumbersString(AppExePath)
 #if AppVersion == ""
   #error install-os-in-usb.exe has no ProductVersion in its version resource
+#endif
+#define AppPublisher GetStringFileInfo(AppExePath, "CompanyName")
+#define AppCopyright GetStringFileInfo(AppExePath, "LegalCopyright")
+#if AppPublisher == "" || AppCopyright == ""
+  #error install-os-in-usb.exe has no CompanyName or no LegalCopyright in its version resource
 #endif
 
 ; GPLv3 section 4 and LGPLv3 section 4(d): the licences travel with the
@@ -106,7 +116,7 @@ VersionInfoProductVersion={#AppVersionNumbers}
 VersionInfoProductTextVersion={#AppVersion}
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} Setup
-VersionInfoCopyright=Copyright (C) {#AppPublisher}. License: GPL-3.0-or-later
+VersionInfoCopyright={#AppCopyright}
 
 [Languages]
 ; The first entry is the fallback when the system language is neither.

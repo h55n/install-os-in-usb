@@ -1,14 +1,14 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: install-os-in-usb
-Upstream-Contact: Hacking Labs APS <info@hackinglabs.it>
-Source: https://github.com/hackinglabs-stack/install-os-in-usb
+Upstream-Contact: @MAINTAINER@
+Source: @HOMEPAGE@
 
 Files: *
-Copyright: 2026 Hacking Labs APS
+Copyright: 2026 @PUBLISHER@
 License: GPL-3+
 
 Files: packaging/linux/*.metainfo.xml
-Copyright: 2026 Hacking Labs APS
+Copyright: 2026 @PUBLISHER@
 License: CC0-1.0
 
 License: GPL-3+

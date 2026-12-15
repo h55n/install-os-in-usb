@@ -2,7 +2,9 @@ name: Package (Linux AppImage)
 
 # The AppImage is built on every pull request that changes what goes into it,
 # so a package that no longer starts is caught before merge rather than on
-# release day. On a published release the same build is attached to it.
+# release day. On a published release, release-packages.yml calls this same
+# workflow and attaches what it built; nothing here can write to the
+# repository.
 on:
   pull_request:
     paths:
@@ -11,8 +13,7 @@ on:
       - "pyproject.toml"
       - ".github/workflows/package-linux-appimage.yml"
   workflow_dispatch:
-  release:
-    types: [published]
+  workflow_call:
 
 permissions:
   contents: read
@@ -130,30 +131,9 @@ jobs:
           fi
           "$work/repacked.AppImage" --appimage-extract-and-run --self-test
 
+      # release-packages.yml fetches this artifact by its name.
       - uses: actions/upload-artifact@v4
         with:
           name: appimage
           path: ${{ env.PACKAGE }}
           if-no-files-found: error
-
-  release:
-    name: Attach the AppImage to the release
-    needs: appimage
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    # The only job that can write to the repository, and it runs no code
-    # from it: it just uploads the file the build job tested.
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: appimage
-          path: dist/
-
-      - name: Upload to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" dist/*.AppImage --clobber

@@ -1,0 +1,98 @@
+name: Release packages
+
+# A published release gets the three packages attached to it. This is the
+# only workflow that starts on a release, and the only file in which a job
+# may write to the repository.
+#
+# It builds nothing itself. It calls the three package workflows, the ones
+# every pull request runs, so what is attached was built and tested exactly
+# as on a pull request, from the tagged commit; each of them checks the tag
+# against the package version before it builds. The attaching used to be a
+# job at the end of each of those workflows: the same steps three times, and
+# "contents: write" in three files. A called workflow can never hold more
+# than its caller grants, so the one job that writes lives here and the
+# three it waits for are called read-only.
+#
+# Releases GitHub marks as pre-releases are not skipped. This project
+# publishes its betas that way under a final version number (v0.2.0, v0.4.0),
+# so skipping them would leave every release so far without packages. A
+# version that really is a pre-release (0.5.0rc1) is packaged as such; the
+# .deb spells it 0.5.0~rc1, which dpkg sorts before 0.5.0.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    name: AppImage
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package-linux-appimage.yml
+
+  deb:
+    name: .deb
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package-linux-deb.yml
+
+  windows:
+    name: Windows
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package-windows.yml
+
+  attach:
+    name: Attach the packages to the release
+    needs: [appimage, deb, windows]
+    # A package that fails its build or its tests must not keep the other two
+    # off the release: this runs whatever the three results are, and takes
+    # only the files of the workflows that succeeded as a whole. An artifact
+    # alone proves nothing, the .deb is uploaded before lintian and the
+    # installations have looked at it.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    # The only job that can write to the repository, and it runs no code
+    # from it: there is no checkout, only the files the jobs above built and
+    # tested.
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the AppImage
+        if: needs.appimage.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: appimage
+          path: dist
+
+      - name: Fetch the .deb
+        if: needs.deb.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+
+      - name: Fetch the Windows installer and the portable zip
+        if: needs.windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-package
+          path: dist
+
+      # --clobber: running the workflow again for the same release replaces
+      # the files instead of failing because they exist. GitHub writes the
+      # "~" of a pre-release .deb as a dot in the name it lists; the version
+      # inside the package, which is what apt reads, is not affected.
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ ! -d dist ]; then
+            echo "::error::none of the three packages was built and tested, nothing to attach"
+            exit 1
+          fi
+          ls -l dist
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber

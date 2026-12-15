@@ -1,7 +1,8 @@
 name: Linux .deb package
 
-# Builds install-os-in-usb_<version>_all.deb, checks it with lintian, installs
-# it on every distribution it targets and runs the installed program there.
+# Builds install-os-in-usb_<version>_all.deb, checks it with lintian and its
+# AppStream metadata with appstreamcli, installs it on every distribution it
+# targets and runs the installed program there.
 # The unit tests run from the source tree, so they cannot see a module, a
 # dependency or a file the package forgot; only the installed package can.
 on:
@@ -87,10 +88,11 @@ jobs:
           if-no-files-found: error
 
   lintian:
-    name: Lintian
+    name: Lintian and AppStream
     needs: build
     runs-on: ubuntu-24.04
-    # Debian's own lintian, from the Debian release the package targets.
+    # Debian's own lintian and AppStream, from the Debian release the package
+    # targets.
     container: debian:trixie
     steps:
       - uses: actions/download-artifact@v4
@@ -98,10 +100,12 @@ jobs:
           name: deb
           path: dist
 
-      - name: Install lintian
+      # lintian happens to pull appstream in; it is asked for by name so the
+      # second check below does not depend on that.
+      - name: Install lintian and appstreamcli
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends lintian
+          apt-get install -y --no-install-recommends lintian appstream
 
       # Errors fail the job. Warnings do not, but they are listed in the job
       # summary and as annotations, so they stay in sight.
@@ -138,6 +142,17 @@ jobs:
             echo "::$level title=lintian::${line//\%/%25}"
           done || true
           exit "$status"
+
+      # The same metainfo file goes into the AppImage, which is packed with
+      # --no-appstream because appimagetool only looks for the file's old
+      # name. This is therefore the one place it is validated, and on the
+      # tree the package installs, so the desktop entry and the icon it
+      # refers to are checked along with it. --no-net: the screenshot URLs
+      # are not fetched, a network hiccup must not fail the package.
+      - name: Validate the AppStream metadata
+        run: |
+          dpkg-deb -x dist/install-os-in-usb_*_all.deb root
+          appstreamcli validate-tree --no-net root
 
   install:
     name: Install and run on ${{ matrix.image }}

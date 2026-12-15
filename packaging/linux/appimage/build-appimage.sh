@@ -159,6 +159,21 @@ bundled_pip install --no-warn-script-location --only-binary=:all: --require-hash
 # program does not use; PySide6-Essentials is already in place.
 bundled_pip install --no-warn-script-location --no-deps "$wheel"
 
+# python-build-standalone bundles OpenSSL, SQLite, libffi, ncurses and more,
+# whose notices live in the tree we are about to prune. Keep whatever licence
+# files it ships, wherever it puts them, before anything is deleted: guessing
+# the path would quietly drop them the next time upstream moves them.
+py_licenses="$work/python-licenses"
+rm -rf -- "$py_licenses"
+mkdir -p -- "$py_licenses"
+find "$py_root" \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) \
+    -type f -not -path "$stdlib/test/*" -print0 |
+    while IFS= read -r -d '' found; do
+        relative=${found#"$py_root"/}
+        install -Dm644 "$found" "$py_licenses/${relative//\//_}"
+    done
+echo "Kept $(find "$py_licenses" -type f | wc -l) licence files from the Python build"
+
 echo "Removing what the running program never loads"
 # pip is of no use inside a read-only image, and the scripts it wrote to bin/
 # start with #! lines that point into this build folder. AppRun only needs
@@ -201,6 +216,19 @@ install -Dm644 "$resources/icon.svg" "$appdir/usr/share/icons/hicolor/scalable/a
 install -m644 "$linux_dir/$APP_ID.desktop" "$appdir/$APP_ID.desktop"
 install -m644 "$resources/icon-256.png" "$appdir/$APP_ID.png"
 ln -s "$APP_ID.png" "$appdir/.DirIcon"
+
+# GPLv3 section 4 and LGPLv3 section 4(d): this image carries Qt, PySide6 and
+# CPython inside it, so their licences have to travel with it.  A user who
+# only ever receives the AppImage has no other copy.
+echo "Adding the licence texts"
+doc="$appdir/usr/share/doc/install-os-in-usb"
+install -Dm644 "$repo/LICENSE" "$doc/LICENSE"
+install -Dm644 "$repo/THIRD-PARTY-LICENSES.md" "$doc/THIRD-PARTY-LICENSES.md"
+install -Dm644 "$repo/licenses/LGPL-3.0.txt" "$doc/LGPL-3.0.txt"
+if [ -n "$(ls -A "$py_licenses" 2>/dev/null)" ]; then
+    install -d "$doc/python"
+    install -m644 "$py_licenses"/* "$doc/python/"
+fi
 
 echo "Packing the AppImage"
 tool_dir="$work/appimagetool"

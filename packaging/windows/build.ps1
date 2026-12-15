@@ -170,6 +170,21 @@ if (-not $ExeText.Contains('level="requireAdministrator"')) {
 }
 Write-Host "Checked: $Exe (version $Version, requireAdministrator)"
 
+# GPLv3 section 4 and LGPLv3 section 4(d): the licences have to reach whoever
+# receives the binaries.  This is what puts them in the portable zip, which is
+# just this folder; the installer lists them in [Files] of its own accord, so
+# that building it straight from ISCC carries them too.
+Invoke-Tool "Copying the licence texts" {
+    Copy-Item -LiteralPath (Join-Path $Root "LICENSE") `
+        -Destination (Join-Path $AppDir "LICENSE.txt") -Force
+    Copy-Item -LiteralPath (Join-Path $Root "THIRD-PARTY-LICENSES.md") `
+        -Destination $AppDir -Force
+    $LicenceDir = Join-Path $AppDir "licenses"
+    New-Item -ItemType Directory -Path $LicenceDir -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Root "licenses\LGPL-3.0.txt") `
+        -Destination $LicenceDir -Force
+}
+
 $Zip = Join-Path $Dist "$Name-$Version-windows-x64.zip"
 if (Test-Path -LiteralPath $Zip) {
     Remove-Item -LiteralPath $Zip -Force

@@ -19,6 +19,9 @@
 #define AppExeName "install-os-in-usb.exe"
 #define AppPublisher "Hacking Labs APS"
 #define AppURL "https://github.com/hackinglabs-stack/install-os-in-usb"
+; The checkout this file lives in, so the licence texts are found whatever
+; folder ISCC is started from - the same way LicenseFile below is resolved.
+#define RepoDir AddBackslash(SourcePath) + "..\.."
 
 #ifndef AppDir
   #define AppDir AddBackslash(SourcePath) + "..\..\dist\install-os-in-usb"
@@ -95,6 +98,11 @@ Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
 Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; GPLv3 §4 and LGPLv3 §4(d): the licences travel with the binaries, not only
+; on the wizard page.  {#RepoDir} is the checkout this installer is built from.
+Source: "{#RepoDir}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "{#RepoDir}\THIRD-PARTY-LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#RepoDir}\licenses\LGPL-3.0.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"

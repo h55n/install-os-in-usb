@@ -10,7 +10,16 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
-v0.4 is about packages: nobody should need Python or pip to use the program.
+## [0.4.0] – 2026-12-15
+
+**Beta.** The program erases the drive you point it at and still has not been run on
+real hardware by anyone. Use it only with drives and data you can afford to lose, and
+please [report what happens](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1).
+
+v0.4 is about packages: nobody should need Python or pip to use the program. All of
+it was contributed by [@Pietro00x](https://github.com/hackinglabs-stack/install-os-in-usb/pulls?q=author%3APietro00x) in
+[#23](https://github.com/hackinglabs-stack/install-os-in-usb/pull/23), [#24](https://github.com/hackinglabs-stack/install-os-in-usb/pull/24), [#25](https://github.com/hackinglabs-stack/install-os-in-usb/pull/25),
+[#26](https://github.com/hackinglabs-stack/install-os-in-usb/pull/26) and [#27](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27).
 
 ### Added
 
@@ -46,6 +55,29 @@ v0.4 is about packages: nobody should need Python or pip to use the program.
   Start-menu entry for the Windows executable; and the general advice, as before, when
   running from source. The **Privilegi di amministratore** line of
   **Controlla requisiti** shows the same command.
+
+### Fixed
+
+- **A name Windows could not read no longer costs you the drive**
+  ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)). The offline Windows mode checked the account's full name for
+  line breaks only, so any other character XML cannot carry — the invisible controls,
+  a vertical tab of the kind Word puts in the clipboard for Shift+Enter — passed the
+  check and ended up in the answer file. The file was then unreadable, and nothing
+  noticed until the first boot: Windows reported that it could not process the answer
+  file, with the drive already erased and the image already written. Such a name is
+  now refused before anything is touched, with a message that says what to do.
+- **Console windows no longer flash over the interface on Windows**
+  ([#27](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27)), by [@Pietro00x](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27). The programs that write the
+  drive are started without a console of their own.
+
+### Legal
+
+- **The packages carry their licence texts** ([#38](https://github.com/hackinglabs-stack/install-os-in-usb/issues/38)). The AppImage and
+  the Windows package bundle Qt, PySide6 and, in the AppImage, CPython: they now ship
+  the GPLv3 and LGPLv3 texts, the licence files of everything inside the bundled
+  Python, and `THIRD-PARTY-LICENSES.md`, which lists what is bundled and explains how
+  to replace the Qt libraries with your own build. The Debian package bundles nothing
+  and keeps referring to `/usr/share/common-licenses`, as Debian policy asks.
 
 ## [0.3.0] – 2026-12-14
 
@@ -230,7 +262,8 @@ so never point it at a drive whose contents matter.
 Thank you to [@flaviomartil](https://github.com/flaviomartil), the project's first
 external contributor.
 
-[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/hackinglabs-stack/install-os-in-usb/releases/tag/v0.1.0

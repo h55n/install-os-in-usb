@@ -1,0 +1,19 @@
+# Licence texts carried by the packages
+
+`LGPL-3.0.txt` is the GNU Lesser General Public License version 3, as
+published at https://www.gnu.org/licenses/lgpl-3.0.txt. It is identical to
+Debian's `/usr/share/common-licenses/LGPL-3`; both were compared byte for byte
+before it was added here.
+
+It is in the repository, rather than fetched while a package is built, so that
+building a release never depends on a third-party site being reachable — and
+so that what ships can be diffed against what is here.
+
+The AppImage and the Windows package carry it because they bundle Qt and
+PySide6, which are under the LGPL-3.0. The program's own licence is the GPLv3
+in [`../LICENSE`](../LICENSE), and
+[`../THIRD-PARTY-LICENSES.md`](../THIRD-PARTY-LICENSES.md) says what is
+bundled and how to replace it.
+
+The Debian package bundles nothing, so it carries neither file: it refers to
+`/usr/share/common-licenses` as Debian policy requires.

@@ -11,7 +11,7 @@
 Install a complete operating system (Windows or Linux) on an external USB drive
 starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical interface.
 
-> ## ⚠ BETA — v0.3.0, under development and testing
+> ## ⚠ BETA — v0.4.0, under development and testing
 >
 > **This program erases the drive you point it at, and it has not yet been run on
 > real hardware by anyone.** Use it only with drives and data you can afford to
@@ -180,7 +180,7 @@ tests/                 # automated tests
 - [x] **v0.1** – GUI, USB drive detection, ISO selection, installation via QEMU (any OS), optional TPM 2.0 and Secure Boot — [polish in progress](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/5)
 - [x] **v0.2** – Offline mode for Debian/Ubuntu with user creation, reachable from the interface
 - [x] **[v0.3](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/2)** – Offline mode for Windows 10/11 from a Windows host (DISM + bcdboot + unattend.xml), portable installs and boot check in VM mode, drive safety checks
-- [ ] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Packages: AppImage/.deb for Linux, installer for Windows — in progress
+- [x] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Packages: AppImage and `.deb` for Linux, installer and portable zip for Windows
 - [ ] **[v0.5](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/4)** – Interface internationalisation (Italian and English) and visual redesign
 - [ ] **v1.0** – First stable release
 
@@ -303,7 +303,9 @@ Contributions are welcome, from a one-line fix to a whole backend.
 | Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — every mode, especially offline Windows |
 | Qt / PySide6 | [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
 | Windows internals | Offline Windows mode from a Linux host: applying the image with wimlib is easy, writing the BCD store without `bcdboot` is the open question |
-| Packaging | [AppImage/.deb](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16) · [Windows installer](https://github.com/hackinglabs-stack/install-os-in-usb/issues/17) |
+| Packaging | [One version check instead of four](https://github.com/hackinglabs-stack/install-os-in-usb/issues/39) across the packaging workflows |
+| Windows answer files | [The answer file assumes amd64](https://github.com/hackinglabs-stack/install-os-in-usb/issues/30) and is silently ignored on other images |
+| UEFI boot | [The Secure Boot chain is only half checked](https://github.com/hackinglabs-stack/install-os-in-usb/issues/28) · [more bootloader layouts](https://github.com/hackinglabs-stack/install-os-in-usb/issues/32) |
 
 Every pull request gets a first answer within two days, and every merged
 contribution is credited — see [How pull requests are handled](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md#how-pull-requests-are-handled).
@@ -318,6 +320,7 @@ translations and hardware reports all count.
 | Contributor | Contributions |
 |---|---|
 | [@flaviomartil](https://github.com/flaviomartil) | Emulated TPM 2.0 for Windows 11 ([#6](https://github.com/hackinglabs-stack/install-os-in-usb/pull/6)) · **the whole offline Debian/Ubuntu backend** ([#7](https://github.com/hackinglabs-stack/install-os-in-usb/pull/7)), the engine behind v0.2 |
+| [@Pietro00x](https://github.com/Pietro00x) | **The whole offline Windows backend** ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)), the engine behind v0.3 · portable installs and drive-safety checks in VM mode ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)) · **every package of v0.4**: AppImage ([#23](https://github.com/hackinglabs-stack/install-os-in-usb/pull/23)), Windows installer and portable zip ([#25](https://github.com/hackinglabs-stack/install-os-in-usb/pull/25)), Debian package ([#26](https://github.com/hackinglabs-stack/install-os-in-usb/pull/26)) · messages that name the build you run ([#24](https://github.com/hackinglabs-stack/install-os-in-usb/pull/24)) · no console windows on Windows ([#27](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27)) |
 
 Maintained by [Hacking Labs APS](https://github.com/hackinglabs-stack).
 

@@ -11,7 +11,7 @@
 Installa un sistema operativo completo (Windows o Linux) su un disco esterno USB
 partendo da un file ISO, da Windows 11 o da Ubuntu/Debian, con interfaccia grafica.
 
-> ## ⚠ BETA — v0.3.0, software in sviluppo e in prova
+> ## ⚠ BETA — v0.4.0, software in sviluppo e in prova
 >
 > **Il programma cancella il disco che gli indichi e non è ancora stato provato da
 > nessuno su hardware reale.** Usalo solo con dischi e dati che puoi permetterti di
@@ -184,7 +184,7 @@ tests/                 # test automatici
 - [x] **v0.1** – GUI, rilevazione dischi USB, scelta ISO, installazione via QEMU (qualsiasi SO), TPM 2.0 e Secure Boot facoltativi — [rifiniture in corso](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/5)
 - [x] **v0.2** – Modalità offline Debian/Ubuntu con creazione utente, raggiungibile dall'interfaccia
 - [x] **[v0.3](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/2)** – Modalità offline Windows 10/11 da Windows (DISM + bcdboot + unattend.xml), installazioni portabili e controllo dell'avvio in modalità VM, controlli di sicurezza sui dischi
-- [ ] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Pacchetti: AppImage/.deb per Linux, installer per Windows — in corso
+- [x] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Pacchetti: AppImage e `.deb` per Linux, installer e zip portabile per Windows
 - [ ] **[v0.5](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/4)** – Internazionalizzazione dell'interfaccia (italiano e inglese) e revisione grafica
 - [ ] **v1.0** – Prima versione stabile
 
@@ -313,7 +313,9 @@ Le issue sono scritte in inglese, ma puoi commentare e chiedere in italiano.
 | Niente di particolare | [Registrare una GIF dimostrativa](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Provare su hardware reale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1), in ogni modalità e soprattutto offline Windows |
 | Qt / PySide6 | [Traduzioni con Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
 | Windows | La modalità offline Windows da Linux: applicare l'immagine con wimlib è facile, scrivere il BCD senza `bcdboot` è la questione aperta |
-| Pacchetti | [AppImage/.deb](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16) · [Installer Windows](https://github.com/hackinglabs-stack/install-os-in-usb/issues/17) |
+| Pacchetti | [Un solo controllo di versione invece di quattro](https://github.com/hackinglabs-stack/install-os-in-usb/issues/39) nei workflow di confezionamento |
+| File di risposte Windows | [Il file di risposte dà per scontato amd64](https://github.com/hackinglabs-stack/install-os-in-usb/issues/30) e su altre immagini viene ignorato in silenzio |
+| Avvio UEFI | [La catena Secure Boot è controllata a metà](https://github.com/hackinglabs-stack/install-os-in-usb/issues/28) · [altri schemi di bootloader](https://github.com/hackinglabs-stack/install-os-in-usb/issues/32) |
 
 Ogni pull request riceve una prima risposta entro due giorni e ogni contributo unito
 viene riconosciuto: vedi [Come vengono gestite le pull request](CONTRIBUTING.it.md#come-vengono-gestite-le-pull-request).
@@ -328,6 +330,7 @@ documentazione, traduzioni e segnalazioni da hardware reale contano allo stesso 
 | Persona | Contributi |
 |---|---|
 | [@flaviomartil](https://github.com/flaviomartil) | TPM 2.0 emulato per Windows 11 ([#6](https://github.com/hackinglabs-stack/install-os-in-usb/pull/6)) · **tutto il backend offline Debian/Ubuntu** ([#7](https://github.com/hackinglabs-stack/install-os-in-usb/pull/7)), il motore della v0.2 |
+| [@Pietro00x](https://github.com/Pietro00x) | **Tutto il backend offline Windows** ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)), il motore della v0.3 · installazioni portabili e controlli di sicurezza sui dischi in modalità VM ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)) · **tutti i pacchetti della v0.4**: AppImage ([#23](https://github.com/hackinglabs-stack/install-os-in-usb/pull/23)), installer e zip portabile per Windows ([#25](https://github.com/hackinglabs-stack/install-os-in-usb/pull/25)), pacchetto Debian ([#26](https://github.com/hackinglabs-stack/install-os-in-usb/pull/26)) · messaggi che nominano il pacchetto che stai usando ([#24](https://github.com/hackinglabs-stack/install-os-in-usb/pull/24)) · niente finestre di console su Windows ([#27](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27)) |
 
 Progetto curato da [Hacking Labs APS](https://github.com/hackinglabs-stack).
 

@@ -308,6 +308,8 @@ doc="$appdir/usr/share/doc/install-os-in-usb"
 install -Dm644 "$repo/LICENSE" "$doc/LICENSE"
 install -Dm644 "$repo/THIRD-PARTY-LICENSES.md" "$doc/THIRD-PARTY-LICENSES.md"
 install -Dm644 "$repo/licenses/LGPL-3.0.txt" "$doc/LGPL-3.0.txt"
+# The time zone table inside the program is Unicode CLDR data.
+install -Dm644 "$repo/licenses/Unicode-3.0.txt" "$doc/Unicode-3.0.txt"
 install -d "$doc/python"
 install -m644 "$py_licenses"/* "$doc/python/"
 

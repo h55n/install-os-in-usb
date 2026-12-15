@@ -193,6 +193,9 @@ Invoke-Tool "Copying the licence texts" {
     New-Item -ItemType Directory -Path $LicenceDir -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $Root "licenses\LGPL-3.0.txt") `
         -Destination $LicenceDir -Force
+    # The time zone table inside the program is Unicode CLDR data.
+    Copy-Item -LiteralPath (Join-Path $Root "licenses\Unicode-3.0.txt") `
+        -Destination $LicenceDir -Force
 }
 
 # The folder holds CPython as well: python3xx.dll, the standard library in

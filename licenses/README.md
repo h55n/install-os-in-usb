@@ -15,6 +15,14 @@ in [`../LICENSE`](../LICENSE), and
 [`../THIRD-PARTY-LICENSES.md`](../THIRD-PARTY-LICENSES.md) says what is
 bundled and how to replace it.
 
+`Unicode-3.0.txt` is the Unicode License v3, as published at
+https://www.unicode.org/license.txt. The time zone table in
+`src/install_os_in_usb/backends/windows_zones.py` is generated from Unicode
+CLDR data, which is under that licence; `packaging/update_windows_zones.py`
+copies the notice from this file into the generated module, so it travels with
+the data in every package, the Debian one included. The AppImage and the
+Windows package carry the file as well, next to the other texts.
+
 The licences of the other bundled components are not kept here. They change
 with the version of the component, so each package takes them from the very
 copy it bundles while it is built: the AppImage from the python-build-standalone

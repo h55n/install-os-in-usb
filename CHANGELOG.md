@@ -33,6 +33,20 @@ opened, fixed.
 - **More boot loaders are repaired when `EFI/BOOT/BOOTX64.EFI` is missing**
   ([#32](https://github.com/hackinglabs-stack/install-os-in-usb/issues/32)): openSUSE's `shim.efi` and `grub.efi`, systemd-boot, and a loader
   left in `EFI/BOOT` under its own name.
+- **One workflow attaches the packages to a release** ([#39](https://github.com/hackinglabs-stack/install-os-in-usb/issues/39)).
+  `release-packages.yml` calls the three package workflows and is the only file in
+  which a job may write to the repository. The version is read and the tag checked
+  in one place, and each package is rebuilt only when something that goes into it
+  changes.
+- The project wheel is built with one hash-pinned setuptools in all three packages,
+  and the Inno Setup compiler the Windows workflow falls back to is checked against
+  a pinned SHA-256.
+- The AppStream metadata is validated on every build, lintian's report can no
+  longer inject workflow commands, and `packaging/` is linted with the rest of the
+  code.
+- The tests fail when `pyproject.toml`, `__init__.py` and the AppStream `<release>`
+  disagree on the version, or when the AppImage and the Windows build pin different
+  versions of PySide6.
 
 ### Fixed
 
@@ -68,6 +82,36 @@ opened, fixed.
   nothing said.
 - **The restart advice** names an AppImage in `/usr/bin` in quotes, and on Windows
   gives a relative command its full path.
+- **A pre-release no longer breaks the `.deb`** ([#41](https://github.com/hackinglabs-stack/install-os-in-usb/issues/41)). The builder refused
+  every version that was not final, so the first real pre-release would have left a
+  failed workflow on its release page. A version such as `0.5.0rc1` is now packaged
+  as `0.5.0~rc1`, which apt sorts before `0.5.0`.
+- **Setup no longer installs over a running copy on Windows.** The installer and the
+  uninstaller now ask you to close the program first. Until now Setup offered to
+  close it for you, and a silent upgrade simply closed it, possibly in the middle of
+  writing a drive.
+- **Replacing the Qt libraries in the AppImage works as described.**
+  `THIRD-PARTY-LICENSES.md` named a command that built a fresh AppImage and ignored
+  the folder you had changed. `build-appimage.sh --repack` packs that folder, and
+  every build now tries it.
+- An Inno Setup older than 6.3 is told so, instead of failing on
+  `ArchitecturesAllowed` with a message that explains nothing.
+
+### Legal
+
+- **The Windows package carries the licence of CPython.** It bundles Python and the
+  OpenSSL, libffi and bzip2 inside it, which the notice listed as "AppImage only",
+  and shipped no licence for them. `licenses\Python-LICENSE.txt` and
+  `licenses\PyInstaller-COPYING.txt` are now copied from the Python and the
+  PyInstaller each build uses.
+- **The AppImage carries the licences of the libraries inside its Python**: OpenSSL,
+  SQLite, libffi, ncurses and the others. It shipped 41 licence files of pip, which
+  is not in the image, and none of these.
+- **The Unicode CLDR data in the time zone table is recorded**: a section of its own
+  in `THIRD-PARTY-LICENSES.md`, a stanza in the Debian copyright file, and
+  `licenses/Unicode-3.0.txt` inside the AppImage and the Windows package. The notice
+  itself is in the generated module, so it was already in every package.
+- A package whose licence texts are missing now fails its build.
 
 ## [0.4.0] – 2026-12-15
 

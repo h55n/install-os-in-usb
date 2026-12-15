@@ -95,6 +95,7 @@ $Licences = @(
     "LICENSE.txt",
     "THIRD-PARTY-LICENSES.md",
     "licenses\LGPL-3.0.txt",
+    "licenses\Unicode-3.0.txt",
     "licenses\Python-LICENSE.txt",
     "licenses\PyInstaller-COPYING.txt"
 )

@@ -269,6 +269,7 @@ EVERY = {"appimage", "deb", "windows"}
         ("LICENSE", {"appimage", "windows"}),
         ("THIRD-PARTY-LICENSES.md", {"appimage", "windows"}),
         ("licenses/LGPL-3.0.txt", {"appimage", "windows"}),
+        ("licenses/Unicode-3.0.txt", {"appimage", "windows"}),
         # Nothing a package contains.
         ("README.md", set()),
         ("CHANGELOG.md", set()),

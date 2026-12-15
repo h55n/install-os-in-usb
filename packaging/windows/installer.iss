@@ -66,9 +66,10 @@
 #if !FileExists(AddBackslash(AppDir) + "LICENSE.txt") \
   || !FileExists(AddBackslash(AppDir) + "THIRD-PARTY-LICENSES.md") \
   || !FileExists(AddBackslash(AppDir) + "licenses\LGPL-3.0.txt") \
+  || !FileExists(AddBackslash(AppDir) + "licenses\Unicode-3.0.txt") \
   || !FileExists(AddBackslash(AppDir) + "licenses\Python-LICENSE.txt") \
   || !FileExists(AddBackslash(AppDir) + "licenses\PyInstaller-COPYING.txt")
-  #error A licence file is missing from the program folder (LICENSE.txt, THIRD-PARTY-LICENSES.md, or LGPL-3.0.txt, Python-LICENSE.txt, PyInstaller-COPYING.txt in licenses): build the folder with packaging\windows\build.ps1, which puts them there
+  #error A licence file is missing from the program folder (LICENSE.txt, THIRD-PARTY-LICENSES.md, or LGPL-3.0.txt, Unicode-3.0.txt, Python-LICENSE.txt, PyInstaller-COPYING.txt in licenses): build the folder with packaging\windows\build.ps1, which puts them there
 #endif
 
 [Setup]

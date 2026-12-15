@@ -53,7 +53,7 @@ def test_the_launcher_creates_nothing_outside_windows(monkeypatch):
     assert launcher._handles == []
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="solo su Windows")
+@pytest.mark.skipif(sys.platform != "win32", reason="only on Windows")
 def test_the_launcher_creates_both_mutexes(monkeypatch):
     import ctypes
 

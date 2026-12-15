@@ -45,6 +45,12 @@ firmware and the partitioning tools come from your system, as listed under
 - The installer adds a Start-menu entry; the zip is the same program, to unpack
   anywhere. Either way it always starts as administrator, so Windows asks for
   confirmation (UAC) every time: writing a whole drive needs those rights.
+- Unpack the zip only where other users of the PC cannot write (your own profile,
+  not a shared folder): the program always runs as administrator, so whoever can
+  replace a file in its folder can run code as administrator. The installer puts it
+  in Program Files, which is protected.
+- Close the program before installing a newer version or uninstalling it: Setup asks
+  you to, and waits.
 - VM mode needs [QEMU for Windows](https://www.qemu.org/download/#windows), which is
   not included; the installer links to it. Install it in its default folder
   (`C:\Program Files\qemu`) or put it on the `PATH`. Offline Windows mode needs
@@ -72,6 +78,9 @@ chmod +x install-os-in-usb-<ver>-x86_64.AppImage
 - Offline Debian/Ubuntu mode needs root:
   `sudo -E ./install-os-in-usb-<ver>-x86_64.AppImage`. Started without root, the
   program shows that command with the file's actual path.
+- `sudo -E` runs the file as root. Keep it in a folder only you can write to, and
+  start it that way only if you downloaded it from the releases page: everything in
+  that file runs with root's rights.
 
 **Debian package** (`_all.deb`, Debian 13 and Ubuntu 26.04 or newer)
 
@@ -303,7 +312,6 @@ Contributions are welcome, from a one-line fix to a whole backend.
 | Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — every mode, especially offline Windows |
 | Qt / PySide6 | [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
 | Windows internals | Offline Windows mode from a Linux host: applying the image with wimlib is easy, writing the BCD store without `bcdboot` is the open question |
-| Packaging | [One version check instead of four](https://github.com/hackinglabs-stack/install-os-in-usb/issues/39) across the packaging workflows |
 
 Every pull request gets a first answer within two days, and every merged
 contribution is credited — see [How pull requests are handled](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md#how-pull-requests-are-handled).

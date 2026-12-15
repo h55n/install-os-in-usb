@@ -111,6 +111,7 @@ jobs:
           doc="$work/squashfs-root/usr/share/doc/install-os-in-usb"
           cmp LICENSE "$doc/LICENSE"
           cmp licenses/LGPL-3.0.txt "$doc/LGPL-3.0.txt"
+          cmp licenses/Unicode-3.0.txt "$doc/Unicode-3.0.txt"
           cmp THIRD-PARTY-LICENSES.md "$doc/THIRD-PARTY-LICENSES.md"
           for library in cpython openssl sqlite libffi ncurses; do
             found=$(find "$doc/python" -maxdepth 1 -type f -size +0 -name "LICENSE.$library*.txt" | head -n 1)

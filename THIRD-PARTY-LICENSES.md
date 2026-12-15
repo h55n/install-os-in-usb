@@ -1,7 +1,26 @@
-# Third-party components in the packaged builds
+# Third-party components in the program and in the packaged builds
 
 Install OS in USB is free software under the **GNU General Public License,
 version 3 or later** (see [`LICENSE`](LICENSE)).
+
+## In every copy of the program
+
+One thing that is not the project's own is part of the program itself, so it
+is in every form the program is distributed in: the source, the pip package,
+the Debian package, the AppImage and the Windows package.
+
+| Component | Version | Licence | Source |
+| --- | --- | --- | --- |
+| Unicode CLDR time zone data (`windowsZones.xml`, `bcp47/timezone.xml`), as the table in `src/install_os_in_usb/backends/windows_zones.py` | the release named at the top of that file | Unicode-3.0 | https://github.com/unicode-org/cldr |
+| IANA tz database (zone names and links), in the same table | the release named at the top of that file | public domain | https://www.iana.org/time-zones |
+
+The Unicode License v3 asks for its copyright and permission notice to appear
+with the data or in the documentation. It is in both places: the generated
+file carries the whole notice at its top, and the text is in
+[`licenses/Unicode-3.0.txt`](licenses/Unicode-3.0.txt). The licence is
+permissive and compatible with the GPLv3.
+
+## In the AppImage and in the Windows package only
 
 Running the program from source, from pip or from the Debian package pulls
 nothing of the following in: the `.deb` depends on Debian's own Qt and PySide6
@@ -67,16 +86,17 @@ checksums of everything it fetches, is in this repository under
 - GPL-3.0: [`LICENSE`](LICENSE) in this repository, and `/usr/share/common-licenses/GPL-3` on Debian and Ubuntu.
 - LGPL-3.0: https://www.gnu.org/licenses/lgpl-3.0.txt — and `/usr/share/common-licenses/LGPL-3` on Debian and Ubuntu.
 - PSF-2.0: https://docs.python.org/3/license.html
+- Unicode-3.0: [`licenses/Unicode-3.0.txt`](licenses/Unicode-3.0.txt) in this repository, as published at https://www.unicode.org/license.txt.
 - CPython, the libraries inside it and PyInstaller: their licence files are
   not in this repository. They belong to the Python and the PyInstaller a
   package was built with, so `packaging/linux/appimage/build-appimage.sh` and
   `packaging/windows/build.ps1` copy them from there.
 
-The AppImage carries both texts under
+The AppImage carries these texts under
 `usr/share/doc/install-os-in-usb/` and, in the `python` folder there, the
 licence of CPython and of every library python-build-standalone builds it
 with (a few of them belong to Tk, which the AppImage leaves out). The Windows
 installer and the portable zip carry them next to the program: `LICENSE.txt` beside the executable and, in
-the `licenses` folder, `LGPL-3.0.txt`, `Python-LICENSE.txt` (CPython's own
+the `licenses` folder, `LGPL-3.0.txt`, `Unicode-3.0.txt`, `Python-LICENSE.txt` (CPython's own
 `LICENSE.txt`, which on Windows also holds the terms of the libraries listed
 above) and `PyInstaller-COPYING.txt`.

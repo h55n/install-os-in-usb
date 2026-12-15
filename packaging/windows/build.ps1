@@ -172,8 +172,8 @@ Write-Host "Checked: $Exe (version $Version, requireAdministrator)"
 
 # GPLv3 section 4 and LGPLv3 section 4(d): the licences have to reach whoever
 # receives the binaries.  This is what puts them in the portable zip, which is
-# just this folder; the installer lists them in [Files] of its own accord, so
-# that building it straight from ISCC carries them too.
+# just this folder, and in the installer, which packs this folder and refuses
+# to compile when one of them is missing from it.
 Invoke-Tool "Copying the licence texts" {
     Copy-Item -LiteralPath (Join-Path $Root "LICENSE") `
         -Destination (Join-Path $AppDir "LICENSE.txt") -Force

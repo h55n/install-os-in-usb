@@ -19,9 +19,6 @@
 #define AppExeName "install-os-in-usb.exe"
 #define AppPublisher "Hacking Labs APS"
 #define AppURL "https://github.com/hackinglabs-stack/install-os-in-usb"
-; The checkout this file lives in, so the licence texts are found whatever
-; folder ISCC is started from - the same way LicenseFile below is resolved.
-#define RepoDir AddBackslash(SourcePath) + "..\.."
 
 #ifndef AppDir
   #define AppDir AddBackslash(SourcePath) + "..\..\dist\install-os-in-usb"
@@ -38,6 +35,20 @@
 #define AppVersionNumbers GetVersionNumbersString(AppExePath)
 #if AppVersion == ""
   #error install-os-in-usb.exe has no ProductVersion in its version resource
+#endif
+
+; GPLv3 section 4 and LGPLv3 section 4(d): the licences travel with the
+; binaries, not only on the wizard page.  They are part of the program folder,
+; where build.ps1 puts them for the portable zip and for this installer alike,
+; and [Files] takes that folder whole.  Two of them exist nowhere else: the
+; licences of the Python and of the PyInstaller the folder was frozen with.
+; A folder without them must not become an installer, so the compiler stops.
+#if !FileExists(AddBackslash(AppDir) + "LICENSE.txt") \
+  || !FileExists(AddBackslash(AppDir) + "THIRD-PARTY-LICENSES.md") \
+  || !FileExists(AddBackslash(AppDir) + "licenses\LGPL-3.0.txt") \
+  || !FileExists(AddBackslash(AppDir) + "licenses\Python-LICENSE.txt") \
+  || !FileExists(AddBackslash(AppDir) + "licenses\PyInstaller-COPYING.txt")
+  #error A licence file is missing from the program folder (LICENSE.txt, THIRD-PARTY-LICENSES.md, or LGPL-3.0.txt, Python-LICENSE.txt, PyInstaller-COPYING.txt in licenses): build the folder with packaging\windows\build.ps1, which puts them there
 #endif
 
 [Setup]
@@ -97,12 +108,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
+; The whole program folder, the licence texts checked above included.
 Source: "{#AppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-; GPLv3 §4 and LGPLv3 §4(d): the licences travel with the binaries, not only
-; on the wizard page.  {#RepoDir} is the checkout this installer is built from.
-Source: "{#RepoDir}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
-Source: "{#RepoDir}\THIRD-PARTY-LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#RepoDir}\licenses\LGPL-3.0.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"

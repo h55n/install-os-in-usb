@@ -95,6 +95,30 @@ jobs:
           "./$PACKAGE" --appimage-extract-and-run --self-test
           sudo -E "./$PACKAGE" --appimage-extract-and-run --self-test
 
+      # GPLv3 section 4 and LGPLv3 section 4(d): the image bundles Qt,
+      # PySide6, CPython and the libraries inside CPython, so it has to carry
+      # their licences. Checked in the finished file, and a missing text
+      # fails the build like a program that does not start. The names of the
+      # library licences follow upstream's (LICENSE.openssl-3.txt), hence the
+      # patterns.
+      - name: Check the licence texts are inside the AppImage
+        run: |
+          work=$(mktemp -d)
+          (cd "$work" && "$GITHUB_WORKSPACE/$PACKAGE" --appimage-extract >/dev/null)
+          doc="$work/squashfs-root/usr/share/doc/install-os-in-usb"
+          cmp LICENSE "$doc/LICENSE"
+          cmp licenses/LGPL-3.0.txt "$doc/LGPL-3.0.txt"
+          cmp THIRD-PARTY-LICENSES.md "$doc/THIRD-PARTY-LICENSES.md"
+          for library in cpython openssl sqlite libffi ncurses; do
+            found=$(find "$doc/python" -maxdepth 1 -type f -size +0 -name "LICENSE.$library*.txt" | head -n 1)
+            if [ -z "$found" ]; then
+              echo "::error::no licence text for $library in usr/share/doc/install-os-in-usb/python"
+              exit 1
+            fi
+            echo "$library: ${found#"$work/squashfs-root/"}"
+          done
+          echo "$(find "$doc/python" -type f | wc -l) licence files from the Python build"
+
       # THIRD-PARTY-LICENSES.md tells whoever receives the AppImage how to
       # replace the Qt libraries in it, which the LGPL entitles them to. This
       # is that recipe, run on every build so it cannot stop working

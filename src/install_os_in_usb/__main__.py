@@ -30,8 +30,9 @@ def _tolerant_stdout() -> None:
 
     A Windows console on a legacy code page cannot encode «» or —; the output
     is informative, so an unknown character becomes ``?`` rather than an
-    exception.  A windowed Windows build has no stdout at all (``None``):
-    ``print`` then writes nothing, and the exit code still tells the result.
+    exception.  A windowed Windows build started without redirected output
+    has no stdout at all (``None``): ``print`` then writes nothing, and the
+    exit code still tells the result.
     """
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if reconfigure is not None:

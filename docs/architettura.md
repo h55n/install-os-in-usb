@@ -16,11 +16,13 @@
 
 | Modulo | Responsabilità |
 |---|---|
-| `__main__.py` | Punto di ingresso. Importa Qt in ritardo, così l'avvio resta rapido. |
+| `__main__.py` | Punto di ingresso. Importa Qt in ritardo, così l'avvio resta rapido; gestisce `--version` e `--self-test` (vedi *Pacchetti*). |
+| `selftest.py` | `--self-test`: dimostra che una build del programma riesce ad avviarsi. |
+| `resources/` | L'icona del programma, distribuita dentro il pacchetto. |
 | `gui/app.py` | L'unica finestra: modulo, registro, barra di avanzamento, conferme. |
 | `gui/worker.py` | `QThread` che esegue un backend e riporta i risultati con i segnali. |
 | `core/disks.py` | Rilevazione dei dischi rimovibili (`lsblk` su Linux, `Get-Disk` su Windows) e i controlli che tengono il programma lontano dal disco sbagliato (vedi *Sicurezza dei dischi*). |
-| `core/privileges.py` | Elevazione dei privilegi: `pkexec`/`sudo` su Linux, UAC su Windows. |
+| `core/privileges.py` | Elevazione dei privilegi: `pkexec`/`sudo` su Linux, UAC su Windows; come è stata avviata questa build, per dire come riavviarla da amministratore. |
 | `core/unmount.py` | Libera il disco di destinazione prima della scrittura. |
 | `core/esp.py` | Controlla, e ripara, `EFI\BOOT\BOOTX64.EFI` sulla partizione EFI di un disco. |
 | `core/fatimage.py` | Costruisce l'immagine FAT12 da 1,44 MB con il file di risposte della modalità VM. |
@@ -94,6 +96,31 @@ PowerShell, che fa comparire la richiesta UAC. Il `-Wait` non è facoltativo: ch
 chiama considera il comando restituito come l'installazione stessa, quindi deve
 restare in attesa finché il processo reale non termina.
 
+Le modalità offline non possono elevare un comando alla volta: montano,
+formattano e scrivono le partizioni del disco con molti comandi, quindi tutto il
+programma deve girare come root o amministratore, e altrimenti `host_problem()`
+rifiuta la modalità prima della finestra di conferma. Il messaggio dice come
+riavviare *questa* build, che `privileges.launch_method()` ricava così:
+
+| Avviato da | Come si riconosce | Consiglio |
+|---|---|---|
+| AppImage | `APPIMAGE` è impostata (dal runtime dell'AppImage, al percorso reale del file) e l'interprete gira da dentro `APPDIR` | `sudo -E` seguito da quel percorso, quotato per la shell |
+| Eseguibile per Windows | `sys.frozen` su Windows | **Esegui come amministratore**, o la voce nel menu Start se è installato; il suo manifest chiede già l'elevazione a ogni avvio, quindi compare solo se è stata aggirata |
+| Comando installato (`.deb`, pip) | `sys.argv[0]` è il comando `install-os-in-usb` | Linux: `sudo -E install-os-in-usb`, oppure `pkexec env` con le variabili dello schermo viste sopra; Windows: il percorso completo del comando in un PowerShell da amministratore |
+| Altro (sorgenti) | — | il testo generico «come root» / «come amministratore» |
+
+Entrambe le variabili dell'AppImage arrivano a tutti i processi figli di
+un'AppImage, quindi anche a una shell aperta in un terminale distribuito come
+AppImage: è la posizione dell'interprete a provare che l'AppImage è questo
+programma. Allo stesso modo non conta un comando che si trova soltanto nel
+`PATH`: partendo dai sorgenti sarebbe un'altra copia, magari più vecchia.
+Sia `sudo` sia `pkexec` azzerano il `PATH`, quindi il nome del comando da solo
+compare solo se si trova in `/usr/bin` o `/bin`; il comando di un ambiente
+virtuale compare con il percorso completo. `pkexec` azzera anche `HOME`, quindi
+viene proposto solo per l'AppImage e per un comando in `/usr/bin` o `/bin`, che
+non dipendono dalla cartella dell'utente. Lo stesso consiglio, su una riga, è il
+dettaglio del requisito **Privilegi di amministratore**.
+
 ## Restituzione del disco
 
 Il rilascio del disco viene annullato dove la piattaforma lo richiede. Su Windows
@@ -116,6 +143,88 @@ l'esito dell'installazione.
   per la SAN policy, `bcdboot` per i file di avvio. Da Linux l'immagine si potrebbe
   applicare con wimlib, ma scrivere l'archivio BCD senza `bcdboot` è ancora da
   risolvere.
+
+## Pacchetti
+
+Dalla v0.4 il programma viene distribuito in pacchetti, così chi lo usa non ha
+bisogno né di Python né di pip:
+
+| Pacchetto | File |
+|---|---|
+| Installer per Windows | `install-os-in-usb-<ver>-setup.exe` |
+| Windows portabile | `install-os-in-usb-<ver>-windows-x64.zip` |
+| AppImage | `install-os-in-usb-<ver>-x86_64.AppImage` |
+| Pacchetto Debian | `install-os-in-usb_<ver>_all.deb` |
+
+`<ver>` è `[project].version` in `pyproject.toml`, uguale a `__version__`.
+
+**Risorse.** `install_os_in_usb/resources/` è un pacchetto Python che contiene
+l'icona: `icon.svg` è il sorgente, mentre `icon-256.png` e `icon.ico` (con più
+dimensioni) ne vengono ricavati da `packaging/render_icons.py` e sono nel
+repository, così nessuna build ha bisogno del supporto SVG di Qt. I file sono
+dichiarati come dati del pacchetto in `pyproject.toml` e si leggono sempre con
+`importlib.resources` (`resources.read_bytes()`), mai tramite `__file__`, così si
+caricano allo stesso modo da un checkout, da una wheel, da una build congelata per
+Windows o da un'AppImage. A uno strumento di congelamento va detto di includere i
+file di dati del pacchetto.
+
+**Integrazione con il desktop.** `packaging/linux/` contiene la voce desktop e i
+metadati AppStream. Entrambi, e l'icona installata, prendono il nome
+dall'identificativo in DNS inverso `io.github.hackinglabs_stack.InstallOsInUsb`
+(`resources.APP_ID`; gli id AppStream non ammettono trattini). La voce avvia
+`install-os-in-usb`, il comando che ogni copia installata fornisce.
+
+**Il contratto di `--version` / `--self-test`.** Ogni pacchetto viene verificato
+con queste due opzioni, che quindi sono un'interfaccia stabile:
+
+- `--version` stampa esattamente `install-os-in-usb <versione>` ed esce con 0,
+  senza importare Qt.
+- `--self-test` importa ogni modulo elencato in `selftest.MODULES` (per nome, così
+  uno strumento di congelamento che segue gli import li vede tutti e un modulo
+  mancante in una build viene segnalato per nome), esegue il controllo dei
+  requisiti di ogni modalità, che legge soltanto, costruisce la finestra
+  principale sulla piattaforma `offscreen` di Qt (impostata se `QT_QPA_PLATFORM`
+  non lo è) e controlla che l'icona della finestra sia stata caricata. Stampa
+  qualche riga che finisce con `OK` ed esce con 0; a qualsiasi errore stampa il
+  traceback e `self-test FALLITO` ed esce con 1. Non tocca nessun disco.
+
+Una build per Windows non ha console. Avviata direttamente da un terminale ha
+`sys.stdout` a `None` e le due opzioni non stampano niente; con l'uscita rediretta
+in un file o in una pipe stampano normalmente, ed è così che il workflow per
+Windows legge `--version`. In ogni caso il risultato è nel codice di uscita.
+
+**I workflow dei pacchetti.** Ogni pacchetto ha il suo workflow di GitHub Actions,
+con la stessa forma:
+
+- In una pull request che tocca `src/`, `packaging/`, `pyproject.toml` o il
+  workflow stesso (e su richiesta), costruisce il pacchetto e prova il file finito
+  invece dei sorgenti: `--version` deve stampare la versione di `pyproject.toml` e
+  `--self-test` deve uscire con 0 con `QT_QPA_PLATFORM=offscreen`. Il file resta
+  disponibile come artifact del workflow.
+- Quando viene pubblicata una release, controlla prima che il tag corrisponda alla
+  versione del pacchetto, come fa il workflow di PyPI, e solo dopo allega il file
+  alla release con `gh release upload --clobber`. Solo il job che carica il file
+  riceve `contents: write`; tutto il resto gira con `contents: read`.
+
+**Cosa è incluso e cosa no.** Le build per Windows e l'AppImage contengono un loro
+Python e PySide6 (a run time si usano solo QtCore, QtGui e QtWidgets). Il `.deb` è
+indipendente dall'architettura e usa Python 3 e PySide6 della distribuzione, che
+apt installa insieme. Nessun pacchetto include i programmi che le modalità usano:
+vengono cercati nel `PATH` al momento dell'uso, come quando si parte dai sorgenti:
+
+- Modalità macchina virtuale: `qemu-system-x86_64`, il firmware OVMF sotto
+  `/usr/share` su Linux, facoltativamente `swtpm`. Su Windows QEMU viene cercato
+  anche in `C:\Program Files\qemu`.
+- Offline Debian/Ubuntu: `wipefs`, `parted`, `udevadm`, `mkfs.vfat`, `mkfs.ext4`,
+  `unsquashfs`, `blkid`, `mount`, `umount`, `chroot`, e i privilegi di root.
+- Offline Windows: `diskpart`, `dism`, `bcdboot` e `powershell`, già presenti in
+  Windows, e i privilegi di amministratore. L'eseguibile per Windows li chiede a
+  ogni avvio (`requireAdministrator` nel suo manifest).
+
+Restano fuori di proposito: QEMU e il firmware sono grandi, seguono rilasci e
+correzioni di sicurezza propri, e i percorsi del firmware cambiano da una
+distribuzione all'altra; gli strumenti Linux fanno parte di qualsiasi sistema in
+grado di usare la modalità.
 
 ## Test
 

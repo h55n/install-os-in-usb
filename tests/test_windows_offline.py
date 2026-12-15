@@ -271,6 +271,61 @@ def test_requirements_name_the_built_in_tools(monkeypatch):
     assert wo.missing_requirements() == []
 
 
+@pytest.fixture
+def unprivileged_windows(monkeypatch):
+    """A Windows host where the program runs without administrator rights."""
+    monkeypatch.setattr(wo.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(wo.privileges, "is_elevated", lambda: False)
+    monkeypatch.delattr(wo.privileges.sys, "frozen", raising=False)
+    monkeypatch.setattr(wo.privileges.sys, "argv", [r"C:\src\install_os_in_usb\__main__.py"])
+    monkeypatch.setattr(wo.shutil, "which", lambda tool: None)
+
+
+def test_host_problem_sends_the_windows_build_back_to_the_start_menu(
+    unprivileged_windows, monkeypatch
+):
+    # The installed executable asks for elevation itself; should that ever be
+    # bypassed, the advice is to start it the way it was installed.
+    monkeypatch.setattr(wo.privileges.sys, "frozen", True, raising=False)
+    problem = wo.host_problem()
+    assert "privilegi di amministratore" in problem
+    assert "«Esegui come amministratore»" in problem
+    assert "menu Start" in problem
+
+
+def test_host_problem_from_source_keeps_the_run_as_administrator_advice(unprivileged_windows):
+    problem = wo.host_problem()
+    assert "menu Start" not in problem
+    assert "«Esegui come amministratore»" in problem
+
+
+def test_host_problem_with_the_pip_command_asks_for_an_administrator_terminal(
+    unprivileged_windows, monkeypatch
+):
+    script = r"C:\Users\Mario Rossi\.venv\Scripts\install-os-in-usb"
+    monkeypatch.setattr(wo.privileges.sys, "argv", [script])
+    monkeypatch.setattr(wo.shutil, "which", {script: script + ".exe"}.get)
+    problem = wo.host_problem()
+    assert "PowerShell come amministratore" in problem
+    assert problem.splitlines()[-1] == f"& '{script}.exe'"
+
+
+def test_host_problem_is_empty_with_administrator_rights(unprivileged_windows, monkeypatch):
+    monkeypatch.setattr(wo.privileges, "is_elevated", lambda: True)
+    assert wo.host_problem() == ""
+
+
+def test_privilege_requirement_says_how_to_get_administrator_rights(
+    unprivileged_windows, monkeypatch
+):
+    monkeypatch.setattr(wo.privileges.sys, "frozen", True, raising=False)
+    requirement = next(
+        r for r in wo.check_requirements() if r.name == "Privilegi di amministratore"
+    )
+    assert not requirement.found
+    assert "menu Start" in requirement.detail
+
+
 # ----------------------------------------------------------------------
 # The backend, with every wrapper faked
 # ----------------------------------------------------------------------

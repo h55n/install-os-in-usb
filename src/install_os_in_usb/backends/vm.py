@@ -17,6 +17,15 @@ Design choices, kept here so they survive refactoring:
 * **``-boot once=d``.**  The machine boots from the ISO the first time only, so
   the reboot in the middle of the Windows setup continues from the drive
   instead of restarting the installer.
+* **An answer file for Windows ISOs.**  Setup reads ``autounattend.xml`` from
+  the root of a removable drive, so a 1.44 MB virtual USB stick carries one
+  (see ``backends/unattend.py``).  It answers none of Setup's questions; it
+  keeps BitLocker from sealing the drive to the *emulated* TPM, turns
+  hibernation off and keeps other PCs' internal disks offline (#11).
+* **The removable media path is checked afterwards.**  Boot entries the
+  installer registers live in this run's copy of ``OVMF_VARS``, which is
+  thrown away, so ``EFI/BOOT/BOOTX64.EFI`` on the drive is what other PCs will
+  start; ``core/esp.py`` adds it when the installer did not.
 """
 
 from __future__ import annotations
@@ -24,6 +33,7 @@ from __future__ import annotations
 import contextlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -31,13 +41,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from install_os_in_usb.backends import unattend
 from install_os_in_usb.backends.base import (
     BackendError,
     InstallRequest,
     ProgressCallback,
     Requirement,
 )
-from install_os_in_usb.core import privileges, unmount
+from install_os_in_usb.core import disks, esp, fatimage, privileges, unmount
 
 # Firmware images, in the order they should be tried, as (code, vars) PAIRS.
 # The two files must come from the same set: a 4 MiB code image needs a 4 MiB
@@ -92,6 +103,15 @@ SWTPM_CANDIDATES: tuple[str, ...] = (
 
 # How long to wait for the swtpm control socket before starting QEMU anyway.
 SWTPM_START_TIMEOUT = 5.0
+
+# Volume labels of Microsoft's ISOs (CCCOMA_X64FRE_IT-IT_DV9, CPBA_X64FRE...)
+# and of the ones the Media Creation Tool writes (ESD-ISO).
+_WINDOWS_LABEL_RE = re.compile(r"(X64|X86|A64|ARM64)FREV?_|^ESD-ISO$|^CCCOMA_|^CPBA_|^CCSA_")
+# Files only a Windows installation medium has.
+_WINDOWS_FILES = ("sources/install.wim", "sources/install.esd", "sources/boot.wim", "bootmgr")
+# Where the ISO9660 primary volume descriptor keeps the volume label.
+_PVD_OFFSET = 16 * 2048
+_LABEL_SLICE = slice(40, 72)
 
 # A full operating system installation needs room to breathe.
 MIN_MEMORY_MB = 2048
@@ -169,6 +189,16 @@ def find_swtpm(candidates: tuple[str, ...] = SWTPM_CANDIDATES) -> str | None:
     return swtpm_binary() or _first_existing(candidates)
 
 
+def tpm_supported() -> bool:
+    """True when this host's QEMU can talk to an emulated TPM.
+
+    QEMU's ``-tpmdev emulator`` backend, and the Unix control socket swtpm is
+    started with, only exist on POSIX hosts.  QEMU for Windows rejects the
+    arguments, so even an installed ``swtpm.exe`` must not be used there.
+    """
+    return platform.system() != "Windows"
+
+
 def accelerator() -> str:
     """Return the QEMU accelerator list for this host, fastest first."""
     if platform.system() == "Windows":
@@ -191,13 +221,49 @@ def prepare_vars_copy(vars_path: str, directory: str | None = None) -> str:
     return target
 
 
+def iso_volume_label(iso_path: str) -> str:
+    """The ISO9660 volume label, or an empty string when there is none."""
+    try:
+        with open(iso_path, "rb") as handle:
+            handle.seek(_PVD_OFFSET)
+            descriptor = handle.read(2048)
+    except OSError:
+        return ""
+    if descriptor[1:6] != b"CD001":
+        return ""
+    return descriptor[_LABEL_SLICE].decode("ascii", "replace").strip()
+
+
+def looks_like_windows_iso(iso_path: str) -> bool:
+    """True for a Windows installation medium.
+
+    Microsoft's ISOs keep their files in UDF and often show only a README in
+    the ISO9660 tree, so the volume label is checked first and the tree only
+    as a second opinion.
+    """
+    if _WINDOWS_LABEL_RE.search(iso_volume_label(iso_path).upper()):
+        return True
+    from install_os_in_usb.backends.linux_offline import iso_index
+
+    try:
+        entries = iso_index(iso_path)
+    except BackendError:
+        return False
+    return any(name in entries for name in _WINDOWS_FILES)
+
+
 def check_requirements() -> list[Requirement]:
     """Report which external dependencies of this backend are available."""
     qemu = qemu_binary()
     code, vars_file = find_ovmf(qemu=qemu)
     secure_code, _secure_vars = find_ovmf(firmware_pairs(secure_boot=True), qemu=qemu)
     accel = accelerator()
-    swtpm = find_swtpm()
+    if tpm_supported():
+        swtpm = find_swtpm()
+        tpm_detail = swtpm or "swtpm non trovato: Windows 11 richiederà il trucco del registro"
+    else:
+        swtpm = None
+        tpm_detail = "non disponibile su Windows: usa il trucco del registro"
     return [
         Requirement(
             name="QEMU",
@@ -224,8 +290,7 @@ def check_requirements() -> list[Requirement]:
         Requirement(
             name="TPM 2.0 (swtpm)",
             found=swtpm is not None,
-            detail=swtpm
-            or "swtpm non trovato: Windows 11 richiederà il trucco del registro",
+            detail=tpm_detail,
             optional=True,
         ),
         Requirement(
@@ -266,6 +331,7 @@ def build_command(
     ovmf_code: str | None = None,
     ovmf_vars: str | None = None,
     swtpm_socket: str | None = None,
+    answers_image: str | None = None,
 ) -> list[str]:
     """Build the QEMU command line for ``request``.
 
@@ -334,6 +400,14 @@ def build_command(
         "-device", "usb-tablet",
         "-usb",
     ]
+    if answers_image:
+        # Setup only reads autounattend.xml from removable media, so the
+        # answer file goes on a read-only virtual USB stick.
+        command += [
+            "-drive",
+            f"file={answers_image},format=raw,if=none,id=answers,readonly=on",
+            "-device", "usb-storage,drive=answers,removable=on",
+        ]
     return command
 
 
@@ -346,6 +420,9 @@ class VmBackend:
         self._swtpm_socket: str | None = None
         self._cancelled = False
         self._workdir: str | None = None
+        # The device release_disk() actually released, so it is given back
+        # exactly once, whichever way the run ends.
+        self._released_device: str | None = None
 
     # ------------------------------------------------------------------
     @property
@@ -380,7 +457,23 @@ class VmBackend:
         try:
             return self._run(request, progress)
         finally:
+            # Also covers the early returns on cancel and any error raised
+            # between taking the drive and starting QEMU.
+            self._restore_disk(progress)
             self._cleanup()
+
+    def _restore_disk(self, progress: ProgressCallback) -> None:
+        """Give back a drive taken by release_disk(); a no-op the second time.
+
+        A Windows disk left offline disappears from Explorer, which looks
+        exactly like a drive the program destroyed.
+        """
+        device = self._released_device
+        if device is None:
+            return
+        self._released_device = None
+        for line in unmount.restore_disk(device):
+            progress(None, line)
 
     def _run(self, request: InstallRequest, progress: ProgressCallback) -> int:
         progress(0, "Controllo dei requisiti…")
@@ -398,6 +491,12 @@ class VmBackend:
                            "l'installazione sarà molto lenta.")
 
         progress(10, f"Preparazione del disco {request.disk_device}…")
+        disks.ensure_unchanged(request.disk_device, request.expected_disk)
+        # Remembered before the call: on Windows release_disk() can take the
+        # disk offline and then fail on its second step, and a disk left
+        # offline must still be given back.  Giving back a disk that was
+        # never taken is harmless.
+        self._released_device = request.disk_device
         for line in unmount.release_disk(request.disk_device):
             progress(None, line)
         if self._cancelled:
@@ -413,12 +512,14 @@ class VmBackend:
         swtpm_socket = self._prepare_tpm(progress)
         if self._cancelled:
             return 0
+        answers_image = self._prepare_answers(request, progress)
 
         command = build_command(
             request,
             ovmf_code,
             ovmf_vars,
             swtpm_socket,
+            answers_image,
         )
         elevated = privileges.elevate_command(command)
         progress(20, "Avvio della macchina virtuale…")
@@ -436,10 +537,9 @@ class VmBackend:
                     progress(None, f"QEMU: {line}")
             code = self._process.wait()
         finally:
-            # A Windows disk was taken offline to hand it to QEMU; leaving it
-            # that way would make the drive invisible in Explorer afterwards.
-            for line in unmount.restore_disk(request.disk_device):
-                progress(None, line)
+            # Given back as soon as QEMU lets go of it, before anything else
+            # looks at the drive; run() would otherwise do it at the very end.
+            self._restore_disk(progress)
 
         if self._cancelled:
             progress(100, "Installazione annullata.")
@@ -449,8 +549,41 @@ class VmBackend:
                 f"QEMU è terminato con codice {code}. "
                 "Controlla il registro qui sopra per i dettagli."
             )
+        progress(95, "Controllo dei file di avvio per gli altri PC…")
+        for line in self._check_boot_files(request):
+            progress(None, line)
         progress(100, "Macchina virtuale chiusa. Il disco è pronto per l'avvio.")
         return code
+
+    @staticmethod
+    def _check_boot_files(request: InstallRequest) -> list[str]:
+        """Check the removable media path, if the device is still that drive.
+
+        The virtual machine can run for hours; a drive unplugged and replaced
+        in the meantime must not get a bootloader copied onto it.
+        """
+        try:
+            disks.ensure_unchanged(request.disk_device, request.expected_disk)
+        except BackendError as exc:
+            return [f"Controllo dei file di avvio saltato: {exc}"]
+        return esp.ensure_fallback_loader(request.disk_device)
+
+    def _prepare_answers(self, request: InstallRequest, progress: ProgressCallback) -> str | None:
+        """Write the answer-file stick for a Windows ISO; ``None`` for any other."""
+        if not looks_like_windows_iso(request.iso_path):
+            return None
+        assert self._workdir is not None
+        path = os.path.join(self._workdir, "answers.img")
+        fatimage.write_image(
+            path, {"autounattend.xml": unattend.vm_answer_file().encode("utf-8")}
+        )
+        progress(
+            None,
+            "ISO di Windows: aggiungo un file di risposte che evita la cifratura "
+            "BitLocker legata al TPM emulato, spegne l'ibernazione e lascia offline "
+            "i dischi interni degli altri PC. Le domande dell'installazione restano.",
+        )
+        return path
 
     @staticmethod
     def _select_firmware(
@@ -496,10 +629,13 @@ class VmBackend:
     def _prepare_tpm(self, progress: ProgressCallback) -> str | None:
         """Start swtpm if available and return its per-run socket path.
 
-        ``None`` means no TPM should be added to the QEMU command: either
-        swtpm is not installed or it failed to start.  The socket lives in
-        this run's own workdir, never in the shared temporary directory.
+        ``None`` means no TPM should be added to the QEMU command: the host
+        cannot use one, swtpm is not installed, or it failed to start.  The
+        socket lives in this run's own workdir, never in the shared temporary
+        directory.
         """
+        if not tpm_supported():
+            return None
         binary = find_swtpm()
         if binary is None:
             return None
@@ -514,7 +650,13 @@ class VmBackend:
         workdir: str,
         progress: ProgressCallback,
     ) -> str | None:
-        """Start a software TPM and return its control socket path."""
+        """Start a software TPM and return its control socket path.
+
+        The TPM is optional, so an emulator that exits early or never creates
+        its socket is stopped and reported, and the run continues without it:
+        QEMU pointed at a socket nobody listens on would exit before ever
+        opening the drive.
+        """
         state_dir = os.path.join(workdir, "swtpm-state")
         os.makedirs(state_dir, exist_ok=True)
         socket_path = os.path.join(workdir, "swtpm.sock")
@@ -537,6 +679,14 @@ class VmBackend:
             return None
         self._swtpm_socket = socket_path
         self._wait_for_swtpm_socket(socket_path)
+        if self._cancelled:
+            return None
+        if not os.path.exists(socket_path):
+            self._stop_process(self._swtpm_process)
+            self._swtpm_process = None
+            self._remove_swtpm_socket()
+            progress(None, "TPM 2.0 non disponibile: l'emulatore non è partito.")
+            return None
         return socket_path
 
     def _wait_for_swtpm_socket(self, socket_path: str) -> None:

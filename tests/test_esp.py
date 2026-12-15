@@ -1,0 +1,217 @@
+"""Tests for the removable-media boot path check (core/esp.py)."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import subprocess
+
+import pytest
+
+from install_os_in_usb.core import esp
+
+
+def files(*paths: str) -> dict[str, str]:
+    return {path.lower(): path for path in paths}
+
+
+# ----------------------------------------------------------------------
+# The plan
+# ----------------------------------------------------------------------
+def test_an_existing_removable_loader_is_left_alone():
+    plan = esp.plan_fallback(files("EFI/Boot/bootx64.efi", "EFI/ubuntu/shimx64.efi"))
+    assert plan.status == "ok"
+    assert plan.copies == ()
+
+
+def test_windows_gets_its_boot_manager_on_the_removable_path():
+    plan = esp.plan_fallback(files("EFI/Microsoft/Boot/bootmgfw.efi", "EFI/Microsoft/Boot/BCD"))
+    assert plan.status == "repair"
+    assert plan.copies == (("EFI/Microsoft/Boot/bootmgfw.efi", "EFI/BOOT/BOOTX64.EFI"),)
+
+
+def test_a_signed_linux_gets_shim_with_grub_next_to_it():
+    plan = esp.plan_fallback(files(
+        "EFI/debian/shimx64.efi", "EFI/debian/grubx64.efi",
+        "EFI/debian/mmx64.efi", "EFI/debian/grub.cfg", "EFI/debian/BOOTX64.CSV",
+    ))
+    assert plan.status == "repair"
+    assert dict(plan.copies) == {
+        "EFI/debian/shimx64.efi": "EFI/BOOT/BOOTX64.EFI",
+        "EFI/debian/grubx64.efi": "EFI/BOOT/grubx64.efi",
+        "EFI/debian/mmx64.efi": "EFI/BOOT/mmx64.efi",
+        "EFI/debian/grub.cfg": "EFI/BOOT/grub.cfg",
+    }
+    assert plan.source == "EFI/debian/shimx64.efi"
+
+
+def test_an_unsigned_linux_gets_grub_itself():
+    plan = esp.plan_fallback(files("EFI/arch/grubx64.efi"))
+    assert plan.copies == (("EFI/arch/grubx64.efi", "EFI/BOOT/BOOTX64.EFI"),)
+
+
+def test_nothing_usable_is_reported_as_missing():
+    assert esp.plan_fallback(files("EFI/tools/shell.efi", "startup.nsh")).status == "missing"
+    assert esp.plan_fallback({}).status == "missing"
+
+
+def test_shims_fallback_is_mentioned_but_kept():
+    # Distributions rely on it when EFI/BOOT has no grubx64.efi of its own.
+    plan = esp.plan_fallback(files("EFI/BOOT/BOOTX64.EFI", "EFI/BOOT/fbx64.efi"))
+    assert plan.status == "ok"
+    assert any("fbx64.efi" in note for note in plan.notes)
+
+
+# ----------------------------------------------------------------------
+# Applying it to a mounted ESP
+# ----------------------------------------------------------------------
+def make_esp(root, layout: dict[str, bytes]) -> None:
+    for path, data in layout.items():
+        target = root.joinpath(*path.split("/"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+
+def test_repair_copies_the_loader_and_reports_it(tmp_path):
+    make_esp(tmp_path, {"EFI/ubuntu/shimx64.efi": b"shim", "EFI/ubuntu/grubx64.efi": b"grub"})
+    messages = esp.repair_fallback(str(tmp_path))
+    assert (tmp_path / "EFI" / "BOOT" / "BOOTX64.EFI").read_bytes() == b"shim"
+    assert (tmp_path / "EFI" / "BOOT" / "grubx64.efi").read_bytes() == b"grub"
+    assert "Aggiunto EFI/BOOT/BOOTX64.EFI" in messages[0]
+
+
+def test_repair_leaves_a_working_drive_untouched(tmp_path):
+    make_esp(tmp_path, {"EFI/BOOT/BOOTX64.EFI": b"original", "EFI/debian/grubx64.efi": b"g"})
+    messages = esp.repair_fallback(str(tmp_path))
+    assert (tmp_path / "EFI" / "BOOT" / "BOOTX64.EFI").read_bytes() == b"original"
+    assert "presente" in messages[0]
+
+
+def test_repair_warns_when_there_is_nothing_to_copy(tmp_path):
+    make_esp(tmp_path, {"notes.txt": b"x"})
+    assert esp.repair_fallback(str(tmp_path))[0].startswith("Attenzione")
+
+
+# ----------------------------------------------------------------------
+# The best-effort wrapper
+# ----------------------------------------------------------------------
+def test_ensure_fallback_loader_repairs_the_mounted_esp(tmp_path, monkeypatch):
+    make_esp(tmp_path, {"EFI/Microsoft/Boot/bootmgfw.efi": b"bootmgr"})
+
+    @contextlib.contextmanager
+    def mounted(device):
+        yield str(tmp_path)
+
+    monkeypatch.setattr(esp, "mounted_esp", mounted)
+    messages = esp.ensure_fallback_loader(r"\\.\PhysicalDrive2")
+    assert (tmp_path / "EFI" / "BOOT" / "BOOTX64.EFI").read_bytes() == b"bootmgr"
+    assert "Aggiunto" in messages[0]
+
+
+def test_ensure_fallback_loader_says_when_there_is_no_esp(monkeypatch):
+    @contextlib.contextmanager
+    def nothing(device):
+        yield None
+
+    monkeypatch.setattr(esp, "mounted_esp", nothing)
+    assert "nessuna partizione EFI" in esp.ensure_fallback_loader("/dev/sdz")[0]
+
+
+def test_ensure_fallback_loader_never_raises(monkeypatch):
+    @contextlib.contextmanager
+    def broken(device):
+        raise esp.BackendError("impossibile montare /dev/sdz1")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(esp, "mounted_esp", broken)
+    messages = esp.ensure_fallback_loader("/dev/sdz")
+    assert "controllo dei file di avvio non riuscito" in messages[0]
+
+
+# ----------------------------------------------------------------------
+# Finding and mounting the ESP on Linux
+# ----------------------------------------------------------------------
+def fake_run(monkeypatch, responses: dict[str, subprocess.CompletedProcess]):
+    calls: list[list[str]] = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        key = " ".join(command[:2])
+        return responses.get(key, subprocess.CompletedProcess(command, 0, "", ""))
+
+    monkeypatch.setattr(esp.subprocess, "run", run)
+    return calls
+
+
+def test_linux_esp_partition_is_found_by_its_gpt_type(monkeypatch):
+    tree = {"blockdevices": [{"path": "/dev/sdz", "type": "disk", "children": [
+        {"path": "/dev/sdz1", "type": "part", "parttype": esp.ESP_TYPE_GUID.upper()},
+        {"path": "/dev/sdz2", "type": "part",
+         "parttype": "0fc63daf-8483-4772-8e79-3d69d8477de4"},
+    ]}]}
+    fake_run(monkeypatch, {"lsblk -J": subprocess.CompletedProcess([], 0, json.dumps(tree), "")})
+    assert esp.linux_esp_partition("/dev/sdz") == "/dev/sdz1"
+
+
+def test_linux_esp_partition_is_none_without_an_esp(monkeypatch):
+    tree = {"blockdevices": [{"path": "/dev/sdz", "type": "disk"}]}
+    fake_run(monkeypatch, {"lsblk -J": subprocess.CompletedProcess([], 0, json.dumps(tree), "")})
+    assert esp.linux_esp_partition("/dev/sdz") is None
+
+
+@pytest.mark.parametrize(
+    "output",
+    ["Mounted /dev/sdz1 at /media/mario/ESP.\n", "Mounted /dev/sdz1 at /media/mario/ESP\n"],
+)
+def test_linux_mount_goes_through_udisks_and_unmounts_after(monkeypatch, output):
+    calls = fake_run(monkeypatch, {
+        "lsblk -no": subprocess.CompletedProcess([], 0, "\n", ""),
+        "udisksctl mount": subprocess.CompletedProcess([], 0, output, ""),
+    })
+    with esp._linux_mounted("/dev/sdz1") as root:
+        assert root == "/media/mario/ESP"
+    assert ["udisksctl", "unmount", "-b", "/dev/sdz1", "--no-user-interaction"] in calls
+
+
+def test_linux_mount_reuses_an_existing_mount(monkeypatch):
+    calls = fake_run(monkeypatch, {
+        "lsblk -no": subprocess.CompletedProcess([], 0, "/media/mario/ESP\n", ""),
+    })
+    with esp._linux_mounted("/dev/sdz1") as root:
+        assert root == "/media/mario/ESP"
+    assert not any(command[0] == "udisksctl" for command in calls)
+
+
+def test_linux_mount_failure_is_an_error(monkeypatch):
+    fake_run(monkeypatch, {
+        "udisksctl mount": subprocess.CompletedProcess([], 1, "", "Not authorized"),
+    })
+    with pytest.raises(esp.BackendError, match="Not authorized"), esp._linux_mounted("/dev/sdz1"):
+        pass
+
+
+
+def test_linux_mount_finds_the_mount_point_when_the_message_is_unexpected(monkeypatch):
+    answers = iter(["\n", "/media/mario/ESP\n"])
+
+    def run(command, **kwargs):
+        if command[:2] == ["lsblk", "-no"]:
+            return subprocess.CompletedProcess(command, 0, next(answers), "")
+        if command[:2] == ["udisksctl", "mount"]:
+            return subprocess.CompletedProcess(command, 0, "Montato /dev/sdz1 in ESP\n", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(esp.subprocess, "run", lambda c, **k: calls.append(c) or run(c))
+    with esp._linux_mounted("/dev/sdz1") as root:
+        assert root == "/media/mario/ESP"
+    assert ["udisksctl", "unmount", "-b", "/dev/sdz1", "--no-user-interaction"] in calls
+
+
+def test_linux_mount_never_leaves_the_esp_mounted_when_lost(monkeypatch):
+    calls = fake_run(monkeypatch, {
+        "udisksctl mount": subprocess.CompletedProcess([], 0, "???\n", ""),
+    })
+    with pytest.raises(esp.BackendError), esp._linux_mounted("/dev/sdz1"):
+        pass
+    assert ["udisksctl", "unmount", "-b", "/dev/sdz1", "--no-user-interaction"] in calls

@@ -5,6 +5,8 @@ User-visible strings stay in Italian until v0.5 introduces translations.
 
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
@@ -35,7 +37,7 @@ from install_os_in_usb.backends.base import (
     InstallRequest,
     UserSettings,
 )
-from install_os_in_usb.core import disks, privileges
+from install_os_in_usb.core import disks, privileges, report
 from install_os_in_usb.gui.worker import InstallWorker
 
 CONFIRM_WORD = "CANCELLA"
@@ -132,7 +134,8 @@ class MainWindow(QMainWindow):
             "Offline Debian/Ubuntu (senza macchina virtuale)", InstallMode.LINUX_OFFLINE.value
         )
         self.mode_combo.addItem(
-            "Offline Windows (non ancora pronta)", InstallMode.WINDOWS_OFFLINE.value
+            "Offline Windows (senza macchina virtuale, da Windows)",
+            InstallMode.WINDOWS_OFFLINE.value,
         )
         self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
         row.addWidget(self.mode_combo, 1)
@@ -160,7 +163,9 @@ class MainWindow(QMainWindow):
         self.show_password_check.toggled.connect(self._on_show_password)
         form.addRow(self.show_password_check)
         self.hostname_edit = QLineEdit()
-        self.hostname_edit.setPlaceholderText("come il nome utente, se lasciato vuoto")
+        self.hostname_edit.setPlaceholderText(
+            "se vuoto: il nome utente (con Windows: nomeutente-PC)"
+        )
         form.addRow("Nome del computer:", self.hostname_edit)
         self.locale_combo = QComboBox()
         self.locale_combo.setEditable(True)
@@ -174,6 +179,16 @@ class MainWindow(QMainWindow):
             ["Europe/Rome", "Europe/London", "Europe/Berlin", "Europe/Paris", "UTC"]
         )
         form.addRow("Fuso orario:", self.timezone_combo)
+        # Offline Windows only: which edition of install.wim/esd to apply.
+        self.edition_edit = QLineEdit()
+        self.edition_edit.setPlaceholderText("Pro, se c'è (altrimenti la prima)")
+        self.edition_edit.setToolTip(
+            "Il nome, o parte del nome, dell'edizione da installare: Pro, Home, "
+            "Education… Il registro elenca le edizioni della ISO se il nome non c'è."
+        )
+        form.addRow("Edizione di Windows:", self.edition_edit)
+        self.user_form = form
+        form.setRowVisible(self.edition_edit, False)
         self.user_box.setVisible(False)
         return self.user_box
 
@@ -220,6 +235,12 @@ class MainWindow(QMainWindow):
         self.requirements_btn = QPushButton("Controlla requisiti")
         self.requirements_btn.clicked.connect(self._show_requirements)
         row.addWidget(self.requirements_btn)
+        self.save_log_btn = QPushButton("Salva registro…")
+        self.save_log_btn.setToolTip(
+            "Salva il registro in un file da allegare a una segnalazione."
+        )
+        self.save_log_btn.clicked.connect(self._save_log)
+        row.addWidget(self.save_log_btn)
         row.addStretch(1)
         self.cancel_btn = QPushButton("Annulla")
         self.cancel_btn.setEnabled(False)
@@ -260,6 +281,15 @@ class MainWindow(QMainWindow):
             # The registry owns the message, so it names the mode and the
             # version that will bring it.
             registry.backend_for(mode)
+        problem = registry.host_problem(mode)
+        if problem:
+            raise BackendError(problem)
+        if not os.path.isfile(iso):
+            raise BackendError(f"File ISO non trovato: {iso}")
+        # Both checks run before the confirmation dialog, while nothing has
+        # been touched: afterwards the drive would already be gone.
+        disks.check_capacity(os.path.getsize(iso), disk, mode)
+        disks.check_not_source(iso, disk)
         return InstallRequest(
             iso_path=iso,
             disk_device=disk.device,
@@ -268,6 +298,12 @@ class MainWindow(QMainWindow):
             cpus=self.cpu_spin.value(),
             secure_boot=self.secure_boot_check.isChecked(),
             user=self.build_user_settings(mode),
+            expected_disk=disk.identity(),
+            windows_edition=(
+                self.edition_edit.text().strip()
+                if mode is InstallMode.WINDOWS_OFFLINE
+                else ""
+            ),
         )
 
     def build_user_settings(self, mode: InstallMode) -> UserSettings:
@@ -308,6 +344,7 @@ class MainWindow(QMainWindow):
         mode = InstallMode(self.mode_combo.currentData())
         offline = mode is not InstallMode.VM
         self.user_box.setVisible(offline)
+        self.user_form.setRowVisible(self.edition_edit, mode is InstallMode.WINDOWS_OFFLINE)
         self.advanced_box.setVisible(not offline)
         if not registry.is_available(mode):
             try:
@@ -351,6 +388,36 @@ class MainWindow(QMainWindow):
         for line in lines:
             self._log(f"  {line}")
         QMessageBox.information(self, "Requisiti", "\n".join(lines))
+
+    def log_report(self) -> str:
+        """The log with the header a bug report needs (see ``core/report.py``)."""
+        mode = InstallMode(self.mode_combo.currentData())
+        disk = self.selected_disk()
+        context = report.ReportContext(
+            version=__version__,
+            mode=self.mode_combo.currentText(),
+            requirements=tuple(registry.check_requirements(mode)),
+            iso_path=self.iso_edit.text().strip(),
+            device=f"{disk.device} ({disk.model}, {disk.size_gb:.1f} GB)" if disk else "",
+            qemu=report.qemu_version(vm.qemu_binary()),
+        )
+        return report.build_report(self.log.toPlainText(), context)
+
+    def _save_log(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Salva registro",
+            os.path.join(os.path.expanduser("~"), report.default_log_name()),
+            "Registro (*.log);;Tutti i file (*)",
+        )
+        if not path:
+            return
+        try:
+            report.save_report(path, self.log_report())
+        except OSError as exc:
+            QMessageBox.warning(self, "Registro non salvato", f"Impossibile salvare {path}: {exc}")
+            return
+        self._log(f"Registro salvato in {path}.")
 
     def _confirm_erase(self, disk: disks.Disk) -> bool:
         """Ask the user to type a word before the drive is erased."""

@@ -230,6 +230,8 @@ def patched_vm(monkeypatch, tmp_path):
     monkeypatch.setattr(vm, "accelerator", lambda: "kvm,tcg")
     monkeypatch.setattr(vm.unmount, "release_disk", lambda device: [f"{device} liberato."])
     monkeypatch.setattr(vm.privileges, "elevate_command", lambda cmd, env=None: list(cmd))
+    monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda device: [])
+    monkeypatch.setattr(vm, "looks_like_windows_iso", lambda path: False)
     return vm.VmBackend()
 
 
@@ -340,6 +342,7 @@ def test_find_swtpm_is_none_when_the_binary_is_missing(tmp_path, monkeypatch):
 
 
 def test_check_requirements_reports_swtpm_as_optional(monkeypatch):
+    monkeypatch.setattr(vm, "tpm_supported", lambda: True)
     monkeypatch.setattr(vm, "find_swtpm", lambda: None)
     requirement = next(
         r for r in vm.check_requirements() if "swtpm" in r.name.lower()
@@ -350,6 +353,7 @@ def test_check_requirements_reports_swtpm_as_optional(monkeypatch):
 
 
 def test_check_requirements_marks_a_found_swtpm(monkeypatch):
+    monkeypatch.setattr(vm, "tpm_supported", lambda: True)
     monkeypatch.setattr(vm, "find_swtpm", lambda: "/usr/bin/swtpm")
     requirement = next(
         r for r in vm.check_requirements() if "swtpm" in r.name.lower()
@@ -405,6 +409,7 @@ def test_run_starts_and_stops_swtpm(patched_vm, monkeypatch, fake_iso, tmp_path)
             open(socket_path, "wb").close()
         return process
 
+    monkeypatch.setattr(vm, "tpm_supported", lambda: True)
     monkeypatch.setattr(vm, "find_swtpm", lambda: "/usr/bin/swtpm")
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
 
@@ -446,6 +451,111 @@ def test_cancel_stops_the_swtpm_process(patched_vm):
     patched_vm.cancel()
     assert process.terminated
     assert patched_vm.cancelled
+
+
+class ExitedProcess(FakeProcess):
+    """A swtpm that died at once, before creating its control socket."""
+
+    def poll(self):
+        return 1
+
+
+def test_run_falls_back_to_no_tpm_when_swtpm_never_creates_its_socket(
+    patched_vm, monkeypatch, fake_iso
+):
+    # Issue #8: QEMU pointed at a socket nobody listens on exits before it
+    # opens the drive, and the TPM is supposed to be optional.
+    commands: list[list[str]] = []
+    swtpm_processes: list[FakeProcess] = []
+
+    def fake_popen(command, **kwargs):
+        commands.append(list(command))
+        if command[1:2] == ["socket"]:
+            process = ExitedProcess()
+            swtpm_processes.append(process)
+            return process
+        return FakeProcess()
+
+    monkeypatch.setattr(vm, "tpm_supported", lambda: True)
+    monkeypatch.setattr(vm, "find_swtpm", lambda: "/usr/bin/swtpm")
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    messages: list[str] = []
+
+    assert patched_vm.run(make_request(fake_iso), lambda p, m: messages.append(m)) == 0
+
+    qemu_command = commands[-1]
+    assert "-tpmdev" not in qemu_command
+    assert "-chardev" not in qemu_command
+    assert any("TPM 2.0 non disponibile" in m for m in messages)
+
+
+def test_prepare_tpm_is_skipped_on_hosts_without_tpm_support(patched_vm, monkeypatch, tmp_path):
+    # Issue #10: QEMU for Windows has no -tpmdev emulator backend.
+    monkeypatch.setattr(vm, "tpm_supported", lambda: False)
+    monkeypatch.setattr(vm, "find_swtpm", lambda: "C:/swtpm/swtpm.exe")
+    started: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **k: started.append(command) or FakeProcess()
+    )
+    patched_vm._workdir = str(tmp_path)
+    assert patched_vm._prepare_tpm(lambda p, m: None) is None
+    assert started == []
+
+
+@pytest.mark.parametrize(
+    ("system", "supported"), [("Windows", False), ("Linux", True), ("Darwin", True)]
+)
+def test_tpm_supported_follows_the_host(monkeypatch, system, supported):
+    monkeypatch.setattr(vm.platform, "system", lambda: system)
+    assert vm.tpm_supported() is supported
+
+
+def test_check_requirements_explains_why_there_is_no_tpm_on_windows(monkeypatch):
+    monkeypatch.setattr(vm, "tpm_supported", lambda: False)
+    monkeypatch.setattr(vm, "find_swtpm", lambda: "C:/swtpm/swtpm.exe")
+    requirement = next(r for r in vm.check_requirements() if "swtpm" in r.name.lower())
+    assert not requirement.found
+    assert requirement.optional
+    assert "Windows" in requirement.detail
+
+
+def test_cancel_right_after_release_gives_the_disk_back_once(patched_vm, monkeypatch, fake_iso):
+    # Issue #9: the early return on cancel used to skip restore_disk(), which
+    # left a Windows drive offline and invisible in Explorer.
+    restored: list[str] = []
+    monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: restored.append(device) or [])
+
+    def release_then_cancel(device):
+        patched_vm.cancel()
+        return []
+
+    monkeypatch.setattr(vm.unmount, "release_disk", release_then_cancel)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    assert patched_vm.run(make_request(fake_iso), lambda p, m: None) == 0
+    assert restored == ["/dev/sdz"]
+
+
+def test_a_normal_run_gives_the_disk_back_exactly_once(patched_vm, monkeypatch, fake_iso):
+    restored: list[str] = []
+    monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: restored.append(device) or [])
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert restored == ["/dev/sdz"]
+
+
+def test_a_half_failed_release_is_still_given_back(patched_vm, monkeypatch, fake_iso):
+    # On Windows release_disk() takes the disk offline, then clears read-only:
+    # if the second step fails the disk is already offline and must come back.
+    restored: list[str] = []
+    monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: restored.append(device) or [])
+
+    def offline_then_fail(device):
+        raise BackendError("Impossibile mettere offline il disco 3")
+
+    monkeypatch.setattr(vm.unmount, "release_disk", offline_then_fail)
+    with pytest.raises(BackendError):
+        patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert restored == ["/dev/sdz"]
 
 
 def test_run_puts_a_windows_disk_back_online(patched_vm, monkeypatch, fake_iso):
@@ -572,3 +682,163 @@ def test_select_firmware_uses_the_secure_boot_list_when_asked(fake_iso):
     assert code == "/code.fd" and variables == "/vars.fd"
     assert seen == [vm.SECURE_BOOT_FIRMWARE_PAIRS]
     assert any("Secure Boot" in message for message in messages)
+
+
+# ----------------------------------------------------------------------
+# The drive is re-checked right before it is taken
+# ----------------------------------------------------------------------
+def test_run_refuses_a_drive_that_changed_since_it_was_confirmed(
+    patched_vm, monkeypatch, fake_iso
+):
+    from install_os_in_usb.backends.base import DiskIdentity
+    from install_os_in_usb.core.disks import Disk
+
+    released: list[str] = []
+    monkeypatch.setattr(vm.unmount, "release_disk", lambda d: released.append(d) or [])
+    swapped = Disk(device="/dev/sdz", model="Altro", size_gb=500.0, removable=True)
+    monkeypatch.setattr(vm.disks, "list_removable_disks", lambda: [swapped])
+    request = make_request(
+        fake_iso, expected_disk=DiskIdentity(model="Chiavetta", size_bytes=8 * 10**9)
+    )
+    with pytest.raises(BackendError, match="non è più il disco che hai scelto"):
+        patched_vm.run(request, lambda p, m: None)
+    assert released == []
+
+
+# ----------------------------------------------------------------------
+# Windows ISOs get an answer-file stick (#11)
+# ----------------------------------------------------------------------
+def iso_with_label(path, label: str) -> str:
+    data = bytearray(18 * 2048)
+    pvd = 16 * 2048
+    data[pvd] = 1
+    data[pvd + 1 : pvd + 6] = b"CD001"
+    data[pvd + 40 : pvd + 72] = label.encode("ascii").ljust(32)
+    path.write_bytes(bytes(data))
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    "label", ["CCCOMA_X64FRE_IT-IT_DV9", "CPBA_X64FRE_EN-US_DV9", "ESD-ISO", "CENA_X64FREV_EN-US"]
+)
+def test_windows_isos_are_recognised_by_their_label(tmp_path, label):
+    assert vm.looks_like_windows_iso(iso_with_label(tmp_path / "w.iso", label))
+
+
+@pytest.mark.parametrize("label", ["Ubuntu 24.04 LTS amd64", "d-live 12.8.0 gn amd64", ""])
+def test_linux_isos_are_not_taken_for_windows(tmp_path, label):
+    assert not vm.looks_like_windows_iso(iso_with_label(tmp_path / "l.iso", label))
+
+
+def test_a_file_that_is_not_an_iso_is_not_windows(fake_iso):
+    assert vm.iso_volume_label(fake_iso) == ""
+    assert not vm.looks_like_windows_iso(fake_iso)
+
+
+def test_build_command_attaches_the_answers_as_a_read_only_usb_stick(fake_iso, tmp_path):
+    image = tmp_path / "answers.img"
+    cmd = " ".join(vm.build_command(make_request(fake_iso), answers_image=str(image)))
+    assert f"file={image},format=raw,if=none,id=answers,readonly=on" in cmd
+    assert "usb-storage,drive=answers,removable=on" in cmd
+
+
+def test_build_command_has_no_answers_by_default(fake_iso):
+    assert "answers" not in " ".join(vm.build_command(make_request(fake_iso)))
+
+
+def test_a_windows_iso_runs_with_the_answer_file(patched_vm, monkeypatch, fake_iso):
+    from install_os_in_usb.core import fatimage
+
+    commands: list[list[str]] = []
+    images: list[bytes] = []
+
+    def fake_popen(command, **kwargs):
+        commands.append(list(command))
+        drive = next((c for c in command if "id=answers" in c), None)
+        if drive:
+            path = drive.split("file=", 1)[1].split(",format=", 1)[0]
+            with open(path, "rb") as handle:
+                images.append(handle.read())
+        return FakeProcess()
+
+    monkeypatch.setattr(vm, "looks_like_windows_iso", lambda path: True)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    messages: list[str] = []
+    patched_vm.run(make_request(fake_iso), lambda p, m: messages.append(m))
+    assert "usb-storage,drive=answers,removable=on" in " ".join(commands[-1])
+    assert len(images) == 1
+    assert len(images[0]) == fatimage.TOTAL_SECTORS * fatimage.SECTOR
+    assert b"PreventDeviceEncryption" in images[0]
+    assert any("BitLocker" in m for m in messages)
+
+
+def test_a_linux_iso_runs_without_the_answer_file(patched_vm, monkeypatch, fake_iso):
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda command, **k: commands.append(list(command)) or FakeProcess()
+    )
+    patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert "answers" not in " ".join(commands[-1])
+
+
+# ----------------------------------------------------------------------
+# The removable media path is checked after the VM closes
+# ----------------------------------------------------------------------
+def test_the_boot_files_are_checked_after_a_successful_run(patched_vm, monkeypatch, fake_iso):
+    checked: list[str] = []
+    monkeypatch.setattr(
+        vm.esp,
+        "ensure_fallback_loader",
+        lambda device: checked.append(device) or ["Aggiunto EFI/BOOT/BOOTX64.EFI"],
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    events: list[tuple[int | None, str]] = []
+    patched_vm.run(make_request(fake_iso), lambda p, m: events.append((p, m)))
+    assert checked == ["/dev/sdz"]
+    assert (None, "Aggiunto EFI/BOOT/BOOTX64.EFI") in events
+    percentages = [p for p, _ in events if p is not None]
+    assert percentages == sorted(percentages)
+
+
+def test_the_boot_files_are_checked_only_after_the_drive_is_given_back(
+    patched_vm, monkeypatch, fake_iso
+):
+    order: list[str] = []
+    monkeypatch.setattr(vm.unmount, "restore_disk", lambda device: order.append("restore") or [])
+    monkeypatch.setattr(
+        vm.esp, "ensure_fallback_loader", lambda device: order.append("check") or []
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert order == ["restore", "check"]
+
+
+def test_the_boot_files_are_not_checked_after_a_failure(patched_vm, monkeypatch, fake_iso):
+    checked: list[str] = []
+    monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda d: checked.append(d) or [])
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess([], returncode=1))
+    with pytest.raises(BackendError):
+        patched_vm.run(make_request(fake_iso), lambda p, m: None)
+    assert checked == []
+
+
+
+def test_the_boot_files_are_not_touched_if_the_drive_changed_meanwhile(
+    patched_vm, monkeypatch, fake_iso
+):
+    from install_os_in_usb.backends.base import DiskIdentity
+    from install_os_in_usb.core.disks import Disk
+
+    picked = DiskIdentity(model="Chiavetta", size_bytes=32 * 10**9)
+    listings = [
+        [Disk(device="/dev/sdz", model="Chiavetta", size_gb=32.0, removable=True)],
+        [Disk(device="/dev/sdz", model="Altro disco", size_gb=500.0, removable=True)],
+    ]
+    monkeypatch.setattr(vm.disks, "list_removable_disks", lambda: listings.pop(0))
+    checked: list[str] = []
+    monkeypatch.setattr(vm.esp, "ensure_fallback_loader", lambda d: checked.append(d) or [])
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: FakeProcess())
+    messages: list[str] = []
+    patched_vm.run(make_request(fake_iso, expected_disk=picked), lambda p, m: messages.append(m))
+    assert checked == []
+    assert any("Controllo dei file di avvio saltato" in m for m in messages)

@@ -11,7 +11,7 @@
 Install a complete operating system (Windows or Linux) on an external USB drive
 starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical interface.
 
-> ## ⚠ BETA — v0.2.0, under development and testing
+> ## ⚠ BETA — v0.3.0, under development and testing
 >
 > **This program erases the drive you point it at, and it has not yet been run on
 > real hardware by anyone.** Use it only with drives and data you can afford to
@@ -20,8 +20,8 @@ starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical in
 > — that is exactly what this stage is for.
 >
 > What works today: **VM mode** (any ISO, with optional emulated TPM 2.0 and Secure
-> Boot for Windows 11) and **offline Debian/Ubuntu mode** (no virtual machine).
-> The offline Windows mode is not written yet; it arrives with v0.3.
+> Boot for Windows 11), **offline Debian/Ubuntu mode** from a Linux host and
+> **offline Windows mode** from a Windows host, both without a virtual machine.
 
 ## Goal
 
@@ -45,17 +45,19 @@ starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical in
 
 ## How it works
 
-Two modes, one that works for every system and one optimised per distribution:
+Three modes: one that works for every system, and two offline ones that write the
+drive directly:
 
 | Mode | Supported systems | How |
 |---|---|---|
 | **VM** (generic engine) | Any ISO | Runs the native installer inside QEMU, with the USB drive passed through as a raw physical disk. The installation happens inside the program's window. |
-| **Offline** (fast) | Debian/Ubuntu (Windows in v0.3) | Extracts the system from the ISO straight onto the drive and configures user, language and bootloader without a virtual machine. Pick the mode, fill in the account form, and the drive is written directly. |
+| **Offline Debian/Ubuntu** (fast) | Debian/Ubuntu live ISOs, from a Linux host | Extracts the system from the ISO straight onto the drive and configures user, language and bootloader without a virtual machine. Pick the mode, fill in the account form, and the drive is written directly. |
+| **Offline Windows** (fast) | Windows 10/11 ISOs, from a Windows host | Applies one edition of the image with DISM, writes the boot files with `bcdboot` and an answer file with your account, so the first boot goes straight to your desktop. No Setup, so no TPM or Secure Boot bypass is needed. |
 
 ## Requirements
 
-- **Linux host** (Ubuntu 22.04+ / Debian 12+): Python 3.11+, `qemu-system-x86`, `ovmf`, `wimtools`, `squashfs-tools`, `parted`, `polkit`. Optional: `swtpm` for Windows 11.
-- **Windows 11 host**: Python 3.11+, QEMU for Windows, wimlib (binaries). Requires administrator privileges.
+- **Linux host** (Ubuntu 22.04+ / Debian 12+): Python 3.11+, `qemu-system-x86`, `ovmf`, `squashfs-tools`, `parted`, `polkit`, `udisks2`. Optional: `swtpm` for Windows 11.
+- **Windows 11 host**: Python 3.11+, run as administrator. VM mode needs QEMU for Windows; offline Windows mode only uses tools Windows already has (`diskpart`, `DISM`, `bcdboot`).
 
 ## Installation
 
@@ -88,7 +90,7 @@ install-os-in-usb                # or: python -m install_os_in_usb
 src/install_os_in_usb/
 ├── __main__.py        # entry point
 ├── gui/               # PySide6 (Qt) interface
-├── core/              # disk detection, ISO handling, privileges, logging
+├── core/              # disk detection and safety checks, privileges, ESP check, log report
 └── backends/          # installation engines: vm (QEMU), linux_offline, windows_offline
 docs/                  # technical documentation and roadmap
 tests/                 # automated tests
@@ -98,7 +100,7 @@ tests/                 # automated tests
 
 - [x] **v0.1** – GUI, USB drive detection, ISO selection, installation via QEMU (any OS), optional TPM 2.0 and Secure Boot — [polish in progress](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/5)
 - [x] **v0.2** – Offline mode for Debian/Ubuntu with user creation, reachable from the interface
-- [ ] **[v0.3](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/2)** – Offline mode for Windows 11 (wimlib + boot files + unattend.xml)
+- [x] **[v0.3](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/2)** – Offline mode for Windows 10/11 from a Windows host (DISM + bcdboot + unattend.xml), portable installs and boot check in VM mode, drive safety checks
 - [ ] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Packages: AppImage/.deb for Linux, installer for Windows
 - [ ] **[v0.5](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/4)** – Interface internationalisation (Italian and English) and visual redesign
 - [ ] **v1.0** – First stable release
@@ -122,6 +124,18 @@ the virtual machine then uses a Secure-Boot-capable UEFI firmware (Debian/Ubuntu
 `sudo apt install ovmf`). With both in place, Windows 11 installs without the
 `Shift+F10` registry bypass; without them, the bypass still works.
 
+**Windows ISOs also get a small answer file**, on a tiny virtual USB stick the
+installer reads by itself. It answers none of the installer's questions; it only
+makes the result portable: no automatic BitLocker encryption (which would tie the
+drive to the *emulated* TPM and ask for the recovery key on the first real PC), no
+hibernation, and the internal disks of the PCs it boots on stay offline.
+
+**When the virtual machine closes**, the program checks the drive's EFI partition
+for `EFI\BOOT\BOOTX64.EFI`, the file every PC starts from a drive it has never
+seen. Boot entries the installer created lived in the virtual machine's own
+firmware and are gone, so if that file is missing the installed bootloader is
+copied there, and the log says so.
+
 ## Using offline Debian/Ubuntu mode
 
 Faster than VM mode, because nothing is emulated: the live system inside the ISO
@@ -144,9 +158,46 @@ is written straight onto the drive. **Linux host only**, and it needs root.
 Pressing **Controlla requisiti** reports this mode's own tools, not QEMU's: the
 check follows whichever mode is selected.
 
+The bootloader is GRUB at the removable media path `EFI/BOOT/BOOTX64.EFI`, behind
+the signed shim when the image carries one (so the drive also starts with Secure
+Boot on), and no boot entry is written into any PC's firmware. The initramfs is
+built generic, with the USB drivers other PCs need.
+
+## Using offline Windows mode
+
+Faster than VM mode and with no questions during the installation: Windows is
+applied straight onto the drive. **Windows host only** (Windows 10 or 11), and the
+program has to be started as administrator. From Linux, install Windows with VM
+mode.
+
+1. Start the program as administrator and pick **Offline Windows** in the mode box.
+2. Fill in the account form: name, user name (up to 20 characters), password,
+   computer name (up to 15 letters, digits or hyphens), language and time zone. In
+   **Edizione di Windows** you can name the edition to install (Pro, Home,
+   Education…); left empty, Pro is used when the ISO has it.
+3. Pick a Windows ISO downloaded from Microsoft (it contains `sources\install.wim`
+   or `sources\install.esd`) and the drive, then press **Avvia installazione** and
+   type the confirmation word. A drive of at least 32 GB is required; a USB SSD is
+   much faster, and some USB sticks that call themselves "removable" boot Windows
+   badly.
+4. The drive is partitioned (GPT: EFI, MSR, Windows), the edition is applied, then
+   the answer file, the SAN policy and the boot files are written.
+5. On the first boot Windows prepares the devices and creates your account by
+   itself, which takes a few minutes and a reboot or two; only the privacy
+   questions are left for you.
+
+Like VM mode, the drive gets no automatic BitLocker encryption, no hibernation,
+and the internal disks of the PCs it boots on stay offline.
+
 ## Warnings
 
 - **The program completely erases the target USB drive.** Always double-check which drive you selected.
+- What the program does to keep you away from the wrong drive: only USB drives are
+  listed, and never the one the computer itself is running from (on Linux, a disk
+  holding `/`, `/boot`, swap or a live session's medium; on Windows, the boot and
+  system disks). It refuses the drive the ISO is stored on and a drive too small for
+  the ISO, before asking for confirmation. Right before erasing, it reads the drive
+  again and stops if its serial number, size or model changed in the meantime.
 - The Windows ISO must be obtained legally from Microsoft; this project does not distribute any operating system.
 - Running Windows from a USB drive (formerly "Windows To Go") is no longer officially supported by Microsoft: it can work, but without guarantees.
 
@@ -161,17 +212,16 @@ Contributions are welcome, from a one-line fix to a whole backend.
   and [`help wanted`](https://github.com/hackinglabs-stack/install-os-in-usb/labels/help%20wanted).
 - **Reports from real hardware are just as valuable as code**: use the
   [hardware report template](https://github.com/hackinglabs-stack/install-os-in-usb/issues/new?template=hardware_report.yml)
-  to tell us whether a drive booted on your machine.
+  to tell us whether a drive booted on your machine. The **Salva registro…** button
+  saves the log with the version and requirements at the top: attach that file.
 
 ### Where help is needed right now
 
 | You know… | Good place to start |
 |---|---|
-| Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) |
-| Python | [Refuse drives that are too small](https://github.com/hackinglabs-stack/install-os-in-usb/issues/3) · [swtpm fallback](https://github.com/hackinglabs-stack/install-os-in-usb/issues/8) · [Give the drive back on cancel](https://github.com/hackinglabs-stack/install-os-in-usb/issues/9) |
-| Qt / PySide6 | [Save-log button](https://github.com/hackinglabs-stack/install-os-in-usb/issues/4) · [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
-| Windows internals | [BitLocker and the emulated TPM](https://github.com/hackinglabs-stack/install-os-in-usb/issues/11) · [Skip the emulated TPM on Windows hosts](https://github.com/hackinglabs-stack/install-os-in-usb/issues/10) · [Offline Windows backend](https://github.com/hackinglabs-stack/install-os-in-usb/issues/15) |
-| Linux internals | [Real extraction progress](https://github.com/hackinglabs-stack/install-os-in-usb/issues/19) · [Account validation and groups](https://github.com/hackinglabs-stack/install-os-in-usb/issues/20) · [ISO9660 reader limits](https://github.com/hackinglabs-stack/install-os-in-usb/issues/21) |
+| Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — every mode, especially offline Windows |
+| Qt / PySide6 | [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
+| Windows internals | Offline Windows mode from a Linux host: applying the image with wimlib is easy, writing the BCD store without `bcdboot` is the open question |
 | Packaging | [AppImage/.deb](https://github.com/hackinglabs-stack/install-os-in-usb/issues/16) · [Windows installer](https://github.com/hackinglabs-stack/install-os-in-usb/issues/17) |
 
 Every pull request gets a first answer within two days, and every merged

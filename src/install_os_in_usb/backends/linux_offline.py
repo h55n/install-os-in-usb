@@ -17,6 +17,24 @@ The code is deliberately split in two halves:
 
 ``cancel()`` is safe to call from another thread: it flags the run, terminates
 the current child process and lets the ``finally`` block unmount everything.
+
+**Limits of the ISO9660 reader, on purpose.**  It decodes only the plain
+ISO9660 names and ignores the Rock Ridge and Joliet extensions.  That is enough
+for ``casper/filesystem.squashfs`` and ``live/filesystem.squashfs``, which both
+fit the ISO9660 name rules, and it means no extra dependency and no mounting
+just to read one file.  What breaks: an image mastered at ISO level 1 has its
+names cut to 8.3 (``FILESYST.SQU``), :func:`find_squashfs` finds nothing, and
+the user is told the ISO "does not contain a Debian/Ubuntu live system" - the
+right refusal for the wrong reason.  Files larger than 4 GiB are refused
+explicitly (multi-extent records) rather than truncated in silence.
+
+**Booting on machines the drive has never seen.**  Everything the firmware and
+the initramfs need travels on the drive itself: GRUB sits at the removable
+media path ``EFI/BOOT/BOOTX64.EFI`` (behind the signed shim when the image
+carries one), no NVRAM entry is ever written, shim's ``fbx64.efi`` - which
+would register an entry on every PC the drive boots on - is removed, and the
+initramfs is built generic (``MODULES=most`` / dracut ``hostonly="no"``)
+rather than for the machine running the installation.
 """
 
 from __future__ import annotations
@@ -39,7 +57,7 @@ from install_os_in_usb.backends.base import (
     Requirement,
     UserSettings,
 )
-from install_os_in_usb.core import privileges, unmount
+from install_os_in_usb.core import disks, privileges, unmount
 
 # The ISO9660 logical sector size.  Every extent address is in these units.
 SECTOR_SIZE = 2048
@@ -81,14 +99,69 @@ LIVE_PACKAGES: tuple[str, ...] = (
 )
 LIVE_USERS: tuple[str, ...] = ("ubuntu", "live", "user", "debian")
 
+# Groups the Debian and Ubuntu installers give the first user on top of sudo.
+# Without plugdev and netdev a desktop user cannot mount a second stick or
+# change a network connection from the applet.  Only the groups that exist in
+# the target system are added.
+DESKTOP_GROUPS: tuple[str, ...] = ("audio", "video", "plugdev", "netdev")
+
+# debconf answers for the GRUB packages of the installed system, so that its
+# own upgrades keep the removable-media copy current and never write a boot
+# entry into the NVRAM of whichever PC the drive happens to be plugged into.
+GRUB_DEBCONF = (
+    "grub-efi-amd64 grub2/force_efi_extra_removable boolean true\n"
+    "grub-efi-amd64 grub2/update_nvram boolean false\n"
+)
+
+# Signed boot chain shipped by shim-signed and grub-efi-amd64-signed.  Both
+# must be present in the extracted system for a Secure Boot installation.
+SIGNED_SHIM_GLOB = "usr/lib/shim/shimx64.efi.signed*"
+SIGNED_GRUB = "usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed"
+
+# Written into the target before the initramfs is rebuilt.  initramfs-tools'
+# default is already "most", but an image may ship "dep", which only keeps
+# the drivers of the machine doing the build; Ubuntu 25.10+ uses dracut in
+# host-only mode by default, which has the same problem.
+INITRAMFS_TOOLS_CONF = "etc/initramfs-tools/conf.d/install-os-in-usb.conf"
+INITRAMFS_TOOLS_CONTENT = (
+    "# Generic initramfs: this system boots from a USB drive on many PCs.\n"
+    "MODULES=most\n"
+)
+DRACUT_CONF = "etc/dracut.conf.d/90-install-os-in-usb.conf"
+DRACUT_CONTENT = (
+    "# Generic initramfs: this system boots from a USB drive on many PCs.\n"
+    'hostonly="no"\n'
+    'hostonly_cmdline="no"\n'
+)
+
+# Rebuild the initramfs with whichever generator the image uses, and fail
+# loudly when there is none: an initramfs still carrying the live hooks
+# would boot into the live system, or not at all.
+REGENERATE_INITRAMFS = (
+    "if command -v dracut >/dev/null 2>&1; then dracut --force --regenerate-all; "
+    "elif command -v update-initramfs >/dev/null 2>&1; then update-initramfs -u -k all; "
+    "else echo 'nessun generatore di initramfs (dracut o initramfs-tools)' >&2; exit 1; fi"
+)
+
+# The removable media path GRUB is installed at, and shim's fallback binary,
+# relative to the ESP.
+REMOVABLE_LOADER = os.path.join("EFI", "BOOT", "BOOTX64.EFI")
+SHIM_FALLBACK = os.path.join("EFI", "BOOT", "fbx64.efi")
+
 # ISO9660 directory record flag bit 7: file has additional extents (> 4 GiB).
 _ISO_FLAG_MULTI_EXTENT = 0x80
 
 _USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 _HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$")
 _TIMEZONE_RE = re.compile(r"^[A-Za-z0-9_+/-]+$")
+# The GECOS field is colon-separated, and a newline would end the passwd line.
+_FULL_NAME_FORBIDDEN = (":", "\n", "\r")
 
 _READ_CHUNK = 1024 * 1024
+
+# How many reports the two long steps send: each one is a line in the log.
+PROGRESS_STEPS = 10  # copying the squashfs out of the ISO
+EXTRACTION_STEPS = 20  # unsquashfs
 
 # The fixed part of an ISO9660 directory record: length byte, extent, size,
 # flags and the name-length byte.
@@ -180,14 +253,18 @@ def extract_iso_file(
     entry: str,
     destination: str | Path,
     on_chunk: Callable[[int, int], None] | None = None,
+    index: dict[str, tuple[int, int]] | None = None,
 ) -> None:
     """Stream one file out of the ISO into ``destination``.
 
     The squashfs is several gigabytes, so it is copied in chunks instead of
     being read into memory.  ``on_chunk(copied, total)`` lets the caller show
-    progress.
+    progress.  ``index`` is an :func:`iso_index` the caller already built;
+    without it the image is parsed here.
     """
-    record = iso_index(iso_path).get(entry.strip("/").lower())
+    if index is None:
+        index = iso_index(iso_path)
+    record = index.get(entry.strip("/").lower())
     if record is None:
         raise BackendError(f"File non trovato nella ISO: {entry}")
     extent, size = record
@@ -314,6 +391,7 @@ def user_commands(root: str, settings: UserSettings) -> list[ChrootCommand]:
             ],
         ),
         chroot_command(root, ["usermod", "-aG", "sudo", settings.username]),
+        chroot_command(root, ["sh", "-c", desktop_groups_script(), "sh", settings.username]),
     ]
     if settings.password:
         # The password travels on stdin, never in the process list.
@@ -323,24 +401,50 @@ def user_commands(root: str, settings: UserSettings) -> list[ChrootCommand]:
     return commands
 
 
-def bootloader_commands(root: str) -> list[ChrootCommand]:
+def desktop_groups_script(groups: Sequence[str] = DESKTOP_GROUPS) -> str:
+    """Shell script adding ``$1`` to each of ``groups`` that exists.
+
+    The user name travels as ``$1``, never inside the script text.
+    """
+    names = " ".join(groups)
+    return (
+        f"for g in {names}; do "
+        'if getent group "$g" >/dev/null 2>&1; then usermod -aG "$g" "$1"; fi; '
+        "done"
+    )
+
+
+def secure_boot_available(root: str) -> bool:
+    """True when the extracted system carries both a signed shim and a signed GRUB."""
+    shim = list(Path(root).glob(SIGNED_SHIM_GLOB))
+    return bool(shim) and os.path.isfile(os.path.join(root, SIGNED_GRUB))
+
+
+def bootloader_commands(root: str, secure_boot: bool = False) -> list[ChrootCommand]:
     """Install a UEFI GRUB that boots on machines the drive has never seen.
 
     ``--removable`` writes ``EFI/BOOT/BOOTX64.EFI`` instead of relying on an
     NVRAM entry, which is the only thing that works when the drive is moved to
-    another computer.
+    another computer; it also skips the NVRAM update entirely.  The debconf
+    answers make the installed system's own GRUB upgrades behave the same way.
+
+    With ``secure_boot`` the Secure Boot mode is chosen explicitly rather than
+    left to the default: the signed shim becomes ``BOOTX64.EFI`` with the
+    signed GRUB next to it, so the drive also starts on PCs with Secure Boot
+    on.  Unsigned GRUB at that path would not.
     """
+    grub_install = [
+        "grub-install",
+        "--target=x86_64-efi",
+        f"--efi-directory={ESP_MOUNT}",
+        "--boot-directory=/boot",
+        "--removable",
+    ]
+    if secure_boot:
+        grub_install.append("--uefi-secure-boot")
     return [
-        chroot_command(
-            root,
-            [
-                "grub-install",
-                "--target=x86_64-efi",
-                f"--efi-directory={ESP_MOUNT}",
-                "--boot-directory=/boot",
-                "--removable",
-            ],
-        ),
+        chroot_command(root, ["debconf-set-selections"], stdin=GRUB_DEBCONF),
+        chroot_command(root, grub_install),
         chroot_command(root, ["grub-mkconfig", "-o", "/boot/grub/grub.cfg"]),
     ]
 
@@ -367,26 +471,18 @@ def live_cleanup_commands(root: str, target_username: str = "") -> list[ChrootCo
             "done"
         )
         commands.append(chroot_command(root, ["sh", "-c", remove_users_script]))
-    commands.append(
-        chroot_command(
-            root,
-            [
-                "sh",
-                "-c",
-                "if command -v update-initramfs >/dev/null 2>&1; then "
-                "update-initramfs -u -k all; fi",
-            ],
-        )
-    )
+    commands.append(chroot_command(root, ["sh", "-c", REGENERATE_INITRAMFS]))
     return commands
 
 
-def chroot_commands(root: str, settings: UserSettings) -> list[ChrootCommand]:
+def chroot_commands(
+    root: str, settings: UserSettings, secure_boot: bool = False
+) -> list[ChrootCommand]:
     """Every command run inside the chroot: user, live cleanup, bootloader."""
     return [
         *user_commands(root, settings),
         *live_cleanup_commands(root, settings.username),
-        *bootloader_commands(root),
+        *bootloader_commands(root, secure_boot),
     ]
 
 
@@ -404,12 +500,28 @@ def chroot_mounts(root: str) -> list[tuple[str, str, str | None, str | None]]:
 # unsquashfs progress
 # ----------------------------------------------------------------------
 _TOTAL_RE = re.compile(r"(\d+) inodes \((\d+) blocks\) to write")
+# unsquashfs' progress bar: "[=====/      ] 1234/5678  21%".  It is redrawn
+# with a carriage return, which universal newlines turn into one line each.
+_BAR_RE = re.compile(r"(\d+)/(\d+)\s+\d+%")
 
 
 def unsquashfs_total(line: str) -> int | None:
     """Extract the expected inode count from unsquashfs' summary line."""
     match = _TOTAL_RE.search(line)
     return int(match.group(1)) if match else None
+
+
+def unsquashfs_bar(line: str) -> tuple[int, int] | None:
+    """Read ``(done, total)`` from one redraw of unsquashfs' progress bar.
+
+    Without ``-i`` unsquashfs prints no per-file lines at all, only this bar,
+    so it is the one honest measure of how far the extraction has got.
+    """
+    matches = _BAR_RE.findall(line)
+    if not matches:
+        return None
+    done, total = matches[-1]  # a line can hold several redraws
+    return int(done), int(total)
 
 
 def unsquashfs_percent(created: int, total: int, low: int = 20, high: int = 70) -> int | None:
@@ -440,12 +552,35 @@ def validate_request(request: InstallRequest) -> None:
         raise BackendError("Nome utente mancante: la modalità offline crea un account.")
     if not _USERNAME_RE.match(user.username):
         raise BackendError(f"Nome utente non valido: {user.username}")
+    if any(character in user.full_name for character in _FULL_NAME_FORBIDDEN):
+        raise BackendError(
+            "Nome e cognome non validi: non possono contenere «:» né ritorni a capo."
+        )
     if not _HOSTNAME_RE.match(hostname_of(user)):
         raise BackendError(f"Nome del computer non valido: {hostname_of(user)}")
     if not _TIMEZONE_RE.match(user.timezone) or ".." in user.timezone:
         raise BackendError(f"Fuso orario non valido: {user.timezone}")
     if "\n" in user.password or "\r" in user.password:
         raise BackendError("La password non può contenere ritorni a capo.")
+
+
+def host_problem() -> str:
+    """Why this machine cannot run the mode at all; empty when it can.
+
+    Asked before the confirmation dialog, so nobody types the erase word only
+    to be told the mode cannot run here.
+    """
+    if platform.system() != "Linux":
+        return (
+            "La modalità offline Debian/Ubuntu funziona solo da Linux. "
+            "Da Windows usa «Macchina virtuale»."
+        )
+    if not privileges.is_elevated():
+        return (
+            "La modalità offline Debian/Ubuntu scrive il disco direttamente: "
+            "avvia il programma come root (per esempio con sudo)."
+        )
+    return ""
 
 
 def check_requirements() -> list[Requirement]:
@@ -552,6 +687,7 @@ class LinuxOfflineBackend:
         self._cancelled = False
         self._workdir: str | None = None
         self._mounts: list[str] = []
+        self._copy_step = -1
 
     # ------------------------------------------------------------------
     @property
@@ -616,6 +752,7 @@ class LinuxOfflineBackend:
         os.makedirs(root)
 
         progress(5, f"Preparazione del disco {request.disk_device}…")
+        disks.ensure_unchanged(request.disk_device, request.expected_disk)
         for line in unmount.release_disk(request.disk_device):
             progress(None, line)
         self._check_cancelled()
@@ -634,11 +771,13 @@ class LinuxOfflineBackend:
 
         progress(18, f"Estrazione di {squashfs} dalla ISO…")
         squashfs_file = os.path.join(self._workdir, "filesystem.squashfs")
+        self._copy_step = -1
         extract_iso_file(
             request.iso_path,
             squashfs,
             squashfs_file,
             on_chunk=lambda copied, total: self._copy_progress(copied, total, progress),
+            index=index,  # already built above: no second walk of the image
         )
         self._check_cancelled()
 
@@ -666,15 +805,37 @@ class LinuxOfflineBackend:
         return 0
 
     def _copy_progress(self, copied: int, total: int, progress: ProgressCallback) -> None:
-        """Report the squashfs copy and stop promptly when cancelled."""
+        """Report the squashfs copy every tenth, and stop promptly when cancelled.
+
+        The callback runs once per megabyte; every report is a line in the
+        log, so only each new tenth of the copy is reported.
+        """
         self._check_cancelled()
-        progress(18 + int(copied / total * 2) if total else 18, "")
+        if not total:
+            return
+        step = min(copied * PROGRESS_STEPS // total, PROGRESS_STEPS)
+        if step == self._copy_step:
+            return
+        self._copy_step = step
+        progress(
+            18 + step * 2 // PROGRESS_STEPS,
+            f"Copia del sistema dalla ISO: {step * 100 // PROGRESS_STEPS}%",
+        )
 
     # ------------------------------------------------------------------
     # Thin wrappers: the only code that touches the machine
     # ------------------------------------------------------------------
-    def _run_command(self, argv: Sequence[str], stdin: str | None = None) -> None:
-        """Run one command and raise :class:`BackendError` if it fails."""
+    def _run_command(
+        self,
+        argv: Sequence[str],
+        stdin: str | None = None,
+        forward: ProgressCallback | None = None,
+    ) -> None:
+        """Run one command and raise :class:`BackendError` if it fails.
+
+        With ``forward`` every output line also goes to that callback as it
+        arrives, for the slow steps that would otherwise sit silent.
+        """
         self._check_cancelled()
         try:
             process = subprocess.Popen(
@@ -687,7 +848,10 @@ class LinuxOfflineBackend:
         except OSError as exc:
             raise BackendError(f"Impossibile eseguire {argv[0]}: {exc}") from exc
         self._process = process
-        output, _ = process.communicate(stdin)
+        if forward is None:
+            output, _ = process.communicate(stdin)
+        else:
+            output = self._stream_output(process, stdin, forward)
         self._process = None
         if self._cancelled:
             raise _Cancelled
@@ -698,8 +862,26 @@ class LinuxOfflineBackend:
                 + (f"\n{detail}" if detail else "")
             )
 
+    @staticmethod
+    def _stream_output(
+        process: subprocess.Popen[str], stdin: str | None, forward: ProgressCallback
+    ) -> str:
+        """Send ``stdin``, then pass each output line on and return them all."""
+        if stdin is not None and process.stdin is not None:
+            process.stdin.write(stdin)
+            process.stdin.close()
+        lines: list[str] = []
+        assert process.stdout is not None
+        for raw_line in process.stdout:
+            line = raw_line.rstrip()
+            lines.append(line)
+            if line:
+                forward(None, line)
+        process.wait()
+        return "\n".join(lines)
+
     def _expand_squashfs(self, squashfs: str, root: str, progress: ProgressCallback) -> None:
-        """Run unsquashfs and turn its output into a moving progress bar."""
+        """Run unsquashfs and turn its progress bar into a moving progress bar."""
         argv = ["unsquashfs", "-f", "-d", root, squashfs]
         try:
             process = subprocess.Popen(
@@ -711,23 +893,27 @@ class LinuxOfflineBackend:
         except OSError as exc:
             raise BackendError(f"Impossibile eseguire unsquashfs: {exc}") from exc
         self._process = process
-        total = 0
-        created = 0
-        last_percent: int | None = None
+        last_step = -1
         assert process.stdout is not None
         for raw_line in process.stdout:
             if self._cancelled:
                 break
-            line = raw_line.strip()
-            expected = unsquashfs_total(line)
-            if expected is not None:
-                total = expected
-            elif line:
-                created += 1
-            percent = unsquashfs_percent(created, total)
-            if percent is not None and percent != last_percent:
-                progress(percent, "")
-                last_percent = percent
+            reading = unsquashfs_bar(raw_line)
+            if reading is None:
+                continue
+            done, total = reading
+            if total <= 0:
+                continue
+            # Every report is a log line: one per twentieth of the extraction.
+            step = min(done * EXTRACTION_STEPS // total, EXTRACTION_STEPS)
+            if step == last_step:
+                continue
+            last_step = step
+            percent = unsquashfs_percent(step, EXTRACTION_STEPS)
+            progress(
+                percent,
+                f"Estrazione del sistema sulla chiavetta: {step * 100 // EXTRACTION_STEPS}%",
+            )
         code = process.wait()
         self._process = None
         if self._cancelled:
@@ -799,6 +985,10 @@ class LinuxOfflineBackend:
             os.path.join(root, "etc/fstab"),
             fstab_content(blkid_uuid(root_device), blkid_uuid(esp_device)),
         )
+        # Before the live cleanup: purging the live packages already rebuilds
+        # the initramfs, and that build must be the generic one too.
+        self._write_file(os.path.join(root, INITRAMFS_TOOLS_CONF), INITRAMFS_TOOLS_CONTENT)
+        self._write_file(os.path.join(root, DRACUT_CONF), DRACUT_CONTENT)
 
         for source, target, fstype, options in chroot_mounts(root):
             self._mount(source, target, fstype, options)
@@ -817,9 +1007,44 @@ class LinuxOfflineBackend:
             except OSError as exc:
                 raise BackendError(f"Impossibile rimuovere {dbus_machine_id}: {exc}") from exc
 
-        progress(85, "Installazione del bootloader UEFI (--removable)…")
-        for command in bootloader_commands(root):
-            self._run_command(command.argv, command.stdin)
+        secure_boot = secure_boot_available(root)
+        progress(
+            85,
+            "Installazione del bootloader UEFI (--removable, con Secure Boot)…"
+            if secure_boot
+            else "Installazione del bootloader UEFI (--removable, senza Secure Boot: "
+            "nel sistema mancano shim e GRUB firmati)…",
+        )
+        for command in bootloader_commands(root, secure_boot):
+            self._run_command(command.argv, command.stdin, forward=progress)
+
+        esp = os.path.join(root, ESP_MOUNT.lstrip("/"))
+        progress(92, "Controllo dell'avvio su altri PC…")
+        self._check_removable_loader(esp, progress)
+
+    def _check_removable_loader(self, esp: str, progress: ProgressCallback) -> None:
+        """Make sure the drive boots from the removable media path, and only that.
+
+        Firmware that finds no boot entry for the drive - which is every PC
+        but none - starts ``EFI/BOOT/BOOTX64.EFI``.  If it is missing the
+        drive boots nowhere, so that is an error.  shim's ``fbx64.efi`` next
+        to it would instead write a boot entry into the NVRAM of every PC the
+        drive is started on, and has caused boot loops; grub-install never
+        removes an old copy, so it is removed here.
+        """
+        if not os.path.isfile(os.path.join(esp, REMOVABLE_LOADER)):
+            raise BackendError(
+                "grub-install non ha creato EFI/BOOT/BOOTX64.EFI: la chiavetta non si "
+                "avvierebbe sugli altri PC."
+            )
+        fallback = os.path.join(esp, SHIM_FALLBACK)
+        if os.path.isfile(fallback):
+            try:
+                os.unlink(fallback)
+            except OSError as exc:
+                raise BackendError(f"Impossibile rimuovere {fallback}: {exc}") from exc
+            progress(None, "Rimosso fbx64.efi: nessuna voce verrà scritta nel firmware dei PC.")
+        progress(None, "EFI/BOOT/BOOTX64.EFI presente: la chiavetta si avvia su altri PC UEFI.")
 
     # ------------------------------------------------------------------
     def _check_cancelled(self) -> None:

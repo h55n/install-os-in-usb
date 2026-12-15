@@ -18,6 +18,8 @@ FAKE_DISK = Disk(device="/dev/sdz", model="Test Drive", size_gb=64.0, removable=
 @pytest.fixture
 def window(qapp, monkeypatch):
     monkeypatch.setattr(gui_app.disks, "list_removable_disks", lambda: [FAKE_DISK])
+    monkeypatch.setattr(gui_app.disks, "disks_holding", lambda path: set())
+    monkeypatch.setattr(gui_app.registry, "host_problem", lambda mode: "")
     monkeypatch.setattr(gui_app.privileges, "privilege_hint", lambda: "")
     win = gui_app.MainWindow()
     yield win
@@ -104,11 +106,53 @@ def fill_offline_form(window, **overrides) -> None:
     window.hostname_edit.setText(values["hostname"])
 
 
-def test_build_request_rejects_the_mode_that_has_no_engine(window, fake_iso):
+def test_build_request_rejects_a_mode_that_has_no_engine(window, fake_iso, monkeypatch):
+    engines = dict(gui_app.registry._ENGINES)
+    engines[InstallMode.WINDOWS_OFFLINE] = None
+    monkeypatch.setattr(gui_app.registry, "_ENGINES", engines)
     window.iso_edit.setText(fake_iso)
     select_mode(window, InstallMode.WINDOWS_OFFLINE)
-    with pytest.raises(BackendError, match="non è ancora pronta"):
+    with pytest.raises(BackendError, match="non è ancora disponibile"):
         window.build_request()
+
+
+# ----------------------------------------------------------------------
+# Offline Windows mode (v0.3)
+# ----------------------------------------------------------------------
+def test_offline_windows_mode_is_offered(window):
+    index = window.mode_combo.findData(InstallMode.WINDOWS_OFFLINE.value)
+    assert index >= 0
+    assert "non ancora pronta" not in window.mode_combo.itemText(index)
+
+
+def test_the_edition_field_appears_only_for_offline_windows(window):
+    form = window.user_form
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    assert form.isRowVisible(window.edition_edit) is False
+    select_mode(window, InstallMode.WINDOWS_OFFLINE)
+    assert window.user_box.isVisibleTo(window) is True
+    assert form.isRowVisible(window.edition_edit) is True
+    select_mode(window, InstallMode.VM)
+    assert form.isRowVisible(window.edition_edit) is False
+
+
+def test_offline_windows_builds_a_request_with_account_and_edition(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.WINDOWS_OFFLINE)
+    fill_offline_form(window, username="Mario")
+    window.edition_edit.setText(" Home ")
+    request = window.build_request()
+    assert request.mode is InstallMode.WINDOWS_OFFLINE
+    assert request.user.username == "Mario"
+    assert request.windows_edition == "Home"
+
+
+def test_other_modes_never_carry_an_edition(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    window.edition_edit.setText("Home")
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    fill_offline_form(window)
+    assert window.build_request().windows_edition == ""
 
 
 # ----------------------------------------------------------------------
@@ -288,3 +332,122 @@ def test_the_window_closes_when_idle(window):
     event = QCloseEvent()
     window.closeEvent(event)
     assert event.isAccepted()
+
+
+# ----------------------------------------------------------------------
+# Disk safety, checked before the confirmation dialog (#3)
+# ----------------------------------------------------------------------
+def use_disk(window, disk: Disk) -> None:
+    window.disk_combo.clear()
+    window.disk_combo.addItem(disk.device, disk)
+
+
+def test_build_request_refuses_a_drive_too_small_for_the_iso(window, tmp_path):
+    iso = tmp_path / "big.iso"
+    with open(iso, "wb") as handle:
+        handle.truncate(6 * 10**9)  # sparse: no real 6 GB on disk
+    window.iso_edit.setText(str(iso))
+    use_disk(window, Disk(device="/dev/sdz", model="Piccola", size_gb=8.0, removable=True,
+                          size_bytes=8 * 10**9))
+    with pytest.raises(BackendError, match="servono almeno 18 GB, il disco ne ha 8"):
+        window.build_request()
+
+
+def test_build_request_refuses_the_drive_the_iso_is_on(window, fake_iso, monkeypatch):
+    window.iso_edit.setText(fake_iso)
+    monkeypatch.setattr(gui_app.disks, "disks_holding", lambda path: {"/dev/sdz"})
+    with pytest.raises(BackendError, match="ISO si trova proprio sul disco"):
+        window.build_request()
+
+
+def test_build_request_reports_a_missing_iso_file(window, tmp_path):
+    window.iso_edit.setText(str(tmp_path / "sparita.iso"))
+    with pytest.raises(BackendError, match="File ISO non trovato"):
+        window.build_request()
+
+
+def test_build_request_remembers_which_drive_was_confirmed(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    assert window.build_request().expected_disk == FAKE_DISK.identity()
+
+
+def test_a_too_small_drive_never_reaches_the_confirmation(window, tmp_path, monkeypatch):
+    asked: list[str] = []
+    monkeypatch.setattr(
+        gui_app.QInputDialogCompat,
+        "get_text",
+        staticmethod(lambda *a: asked.append("asked") or (gui_app.CONFIRM_WORD, True)),
+    )
+    monkeypatch.setattr(gui_app.QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+    iso = tmp_path / "big.iso"
+    with open(iso, "wb") as handle:
+        handle.truncate(6 * 10**9)
+    window.iso_edit.setText(str(iso))
+    use_disk(window, Disk(device="/dev/sdz", model="Piccola", size_gb=8.0, removable=True))
+    window._start()
+    assert asked == []
+    assert not window.running
+
+
+# ----------------------------------------------------------------------
+# Save log (#4)
+# ----------------------------------------------------------------------
+def test_the_save_log_button_sits_next_to_the_requirements(window):
+    assert window.save_log_btn.text() == "Salva registro…"
+    assert window.save_log_btn.isEnabled()
+
+
+def test_saving_the_log_writes_header_and_log(window, tmp_path, monkeypatch):
+    target = tmp_path / "registro.log"
+    monkeypatch.setattr(gui_app.vm, "qemu_binary", lambda: None)
+    monkeypatch.setattr(
+        gui_app.QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *a, **k: (str(target), "")),
+    )
+    window._log("riga di prova")
+    window._save_log()
+    text = target.read_text(encoding="utf-8")
+    assert f"Versione: {gui_app.__version__}" in text
+    assert "riga di prova" in text
+    assert "Disco: /dev/sdz" in text
+    assert "Registro salvato" in window.log.toPlainText()
+
+
+def test_cancelling_the_save_dialog_writes_nothing(window, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        gui_app.QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: ("", ""))
+    )
+    window._save_log()
+    assert "Registro salvato" not in window.log.toPlainText()
+
+
+def test_a_failed_save_is_reported(window, tmp_path, monkeypatch):
+    warnings: list[str] = []
+    monkeypatch.setattr(gui_app.vm, "qemu_binary", lambda: None)
+    monkeypatch.setattr(
+        gui_app.QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *a, **k: (str(tmp_path / "manca" / "registro.log"), "")),
+    )
+    monkeypatch.setattr(
+        gui_app.QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a[2]))
+    )
+    window._save_log()
+    assert warnings
+    assert "Impossibile salvare" in warnings[0]
+
+
+def test_a_mode_this_machine_cannot_run_is_refused_before_confirmation(
+    window, fake_iso, monkeypatch
+):
+    monkeypatch.setattr(
+        gui_app.registry,
+        "host_problem",
+        lambda mode: "solo da Windows" if mode is InstallMode.WINDOWS_OFFLINE else "",
+    )
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.WINDOWS_OFFLINE)
+    fill_offline_form(window, username="Mario")
+    with pytest.raises(BackendError, match="solo da Windows"):
+        window.build_request()

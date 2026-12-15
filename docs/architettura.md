@@ -27,6 +27,7 @@
 | `core/esp.py` | Controlla, e ripara, `EFI\BOOT\BOOTX64.EFI` sulla partizione EFI di un disco. |
 | `core/fatimage.py` | Costruisce l'immagine FAT12 da 1,44 MB con il file di risposte della modalità VM. |
 | `core/report.py` | L'intestazione del registro salvato con **Salva registro…**. |
+| `core/proc.py` | Avvia i processi figli senza aprire una finestra della console su Windows. |
 | `backends/base.py` | Tipi comuni a tutti i backend: richiesta, impostazioni, errori. |
 | `backends/registry.py` | Quale motore serve quale modalità, e i requisiti di quella modalità. L'interfaccia chiede qui invece di importare i backend uno per uno. |
 | `backends/vm.py` | Il motore QEMU (v0.1). |
@@ -52,7 +53,6 @@ Sono scelte deliberate: non vanno «ottimizzate» senza una prova su hardware re
 | Rete in modalità utente | Permette all'installatore di scaricare aggiornamenti e pacchetti lingua senza privilegi aggiuntivi per un bridge. |
 | TPM 2.0 opzionale | Windows 11 richiede TPM 2.0 e Secure Boot. Se `swtpm` è installato il backend avvia un TPM emulato nella directory temporanea della singola esecuzione e passa il suo socket a QEMU tramite `-tpmdev emulator` e `-device tpm-tis`. Senza `swtpm` il comando resta invariato e vale ancora la modifica al registro. |
 | Secure Boot opzionale | L'altra metà del controllo di Windows 11. Quando l'utente lo chiede, la coppia di firmware viene presa da `SECURE_BOOT_FIRMWARE_PAIRS` e la macchina riceve `smm=on`, `-global driver=cfi.pflash01,property=secure,value=on` e `-global ICH9-LPC.disable_s3=1`: il firmware tiene l'archivio delle chiavi in SMRAM, quindi è a prova di manomissione solo finché l'immagine del codice resta in sola lettura, ed edk2 chiede di disattivare S3 con una build SMM. Chiedere Secure Boot senza avere il firmware installato è un **errore, non un ripiego**: il firmware normale si avvierebbe, girerebbe per mezz'ora e poi fallirebbe proprio il controllo che l'utente voleva superare. Con Secure Boot disattivato la riga di comando resta identica a prima. |
-
 | Chiavetta con il file di risposte per le ISO di Windows | L'installazione di Windows legge `autounattend.xml` dai dischi rimovibili, quindi viene collegata come `usb-storage` un'immagine FAT12 da 1,44 MB in sola lettura, costruita in Python. Non risponde a nessuna domanda: impedisce che la cifratura automatica leghi BitLocker al TPM emulato, spegne l'ibernazione e imposta la SAN policy 4. Una ISO di Windows si riconosce dall'etichetta del volume (`CCCOMA_X64FRE_…`, `ESD-ISO`) o da `sources/` e `bootmgr` nel suo albero. `PortableOperatingSystem` volutamente non viene impostato (KB 2778881). |
 | File di avvio controllati dopo | Le voci di avvio registrate dall'installatore stanno nella copia di `OVMF_VARS` di questa esecuzione, che viene buttata. Dopo un'esecuzione riuscita la ESP del disco viene montata (udisks su Linux, un percorso di accesso su Windows) e, se manca `EFI\BOOT\BOOTX64.EFI`, ci viene copiato il bootloader installato. È un tentativo: segnala, non fa mai fallire l'esecuzione. |
 

@@ -32,11 +32,13 @@ Windows To Go workspace, and a wrongly set value as the cause of failures
 from __future__ import annotations
 
 import base64
+import difflib
 import re
 from dataclasses import dataclass
 from xml.sax.saxutils import escape
 
 from install_os_in_usb.backends.base import BackendError, UserSettings
+from install_os_in_usb.backends.windows_zones import WINDOWS_TIME_ZONES
 
 # OFFLINE_INTERNAL: internal disks offline, external disks and the boot disk
 # online (VDS_SAN_POLICY).
@@ -72,48 +74,26 @@ _COMPONENT = (
     'publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">'
 )
 
-# IANA time zones offered by the window (and their neighbours) mapped to the
-# Windows time zone IDs the TimeZone setting expects (CLDR windowsZones).
-WINDOWS_TIME_ZONES: dict[str, str] = {
-    "UTC": "UTC",
-    "Etc/UTC": "UTC",
-    "Europe/Rome": "W. Europe Standard Time",
-    "Europe/Berlin": "W. Europe Standard Time",
-    "Europe/Amsterdam": "W. Europe Standard Time",
-    "Europe/Vienna": "W. Europe Standard Time",
-    "Europe/Zurich": "W. Europe Standard Time",
-    "Europe/Stockholm": "W. Europe Standard Time",
-    "Europe/Oslo": "W. Europe Standard Time",
-    "Europe/Malta": "W. Europe Standard Time",
-    "Europe/San_Marino": "W. Europe Standard Time",
-    "Europe/Vatican": "W. Europe Standard Time",
-    "Europe/Paris": "Romance Standard Time",
-    "Europe/Madrid": "Romance Standard Time",
-    "Europe/Brussels": "Romance Standard Time",
-    "Europe/Copenhagen": "Romance Standard Time",
-    "Europe/London": "GMT Standard Time",
-    "Europe/Dublin": "GMT Standard Time",
-    "Europe/Lisbon": "GMT Standard Time",
-    "Europe/Warsaw": "Central European Standard Time",
-    "Europe/Zagreb": "Central European Standard Time",
-    "Europe/Prague": "Central Europe Standard Time",
-    "Europe/Budapest": "Central Europe Standard Time",
-    "Europe/Ljubljana": "Central Europe Standard Time",
-    "Europe/Athens": "GTB Standard Time",
-    "Europe/Bucharest": "GTB Standard Time",
-    "Europe/Helsinki": "FLE Standard Time",
-    "Europe/Kyiv": "FLE Standard Time",
-    "Europe/Istanbul": "Turkey Standard Time",
-    "America/New_York": "Eastern Standard Time",
-    "America/Chicago": "Central Standard Time",
-    "America/Denver": "Mountain Standard Time",
-    "America/Los_Angeles": "Pacific Standard Time",
-    "America/Sao_Paulo": "E. South America Standard Time",
-    "Asia/Tokyo": "Tokyo Standard Time",
-    "Australia/Sydney": "AUS Eastern Standard Time",
+# A Windows language tag: language, optional Script, REGION (two letters or a
+# UN M.49 number, as in es-419), optional variant - it-IT, sr-Latn-RS,
+# zh-Hans-CN, ca-ES-valencia.  "_" is accepted between the parts because the
+# form speaks glibc ("it_IT.UTF-8").  Used with fullmatch().
+_LANGUAGE_RE = re.compile(
+    r"(?P<language>[A-Za-z]{2,3})"
+    r"(?:[-_](?P<script>[A-Za-z]{4}))?"
+    r"[-_](?P<region>[A-Za-z]{2}|[0-9]{3})"
+    r"(?:[-_](?P<variant>[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))?"
+)
+# What glibc writes after "@", as the script or variant Windows uses for it.
+# "euro" only ever selected a currency symbol.
+_GLIBC_MODIFIERS: dict[str, tuple[str, str]] = {
+    "latin": ("Latn", ""),
+    "cyrillic": ("Cyrl", ""),
+    "devanagari": ("Deva", ""),
+    "valencia": ("", "valencia"),
+    "euro": ("", ""),
 }
-
-_LANGUAGE_RE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}$")
+_MODIFIER_RE = re.compile(r"[A-Za-z0-9]+")
 # Local account names: at most 20 characters, none of these, not only dots
 # or spaces.
 _ACCOUNT_FORBIDDEN = set('"/\\[]:;|=,+*?<>@')
@@ -142,7 +122,8 @@ _XML_FORBIDDEN_RE = re.compile(
 
 _MAX_COMPUTER_NAME = 15
 # NetBIOS computer names: 1-15 letters, digits and hyphens, not only digits.
-_COMPUTER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,15}$")
+# Used with fullmatch(): "$" would let a trailing newline through.
+_COMPUTER_NAME_RE = re.compile(r"[A-Za-z0-9-]{1,15}")
 
 
 def xml_unsafe(text: str) -> bool:
@@ -159,22 +140,57 @@ def xml_unsafe(text: str) -> bool:
 # Settings translated from the Linux-style form
 # ----------------------------------------------------------------------
 def windows_language(locale: str) -> str:
-    """``it_IT.UTF-8`` -> ``it-IT``."""
-    tag = locale.split(".", 1)[0].split("@", 1)[0].replace("_", "-")
-    if not _LANGUAGE_RE.match(tag):
-        raise BackendError(f"Lingua non valida per Windows: {locale}")
-    return tag
+    """The Windows language tag for what the form holds.
+
+    ``it_IT.UTF-8`` -> ``it-IT``; ``es_419`` -> ``es-419``;
+    ``sr_RS@latin`` -> ``sr-Latn-RS``; ``ca_ES@valencia`` -> ``ca-ES-valencia``.
+    A tag already written the Windows way (``zh-Hans-CN``) passes through,
+    with its capitals put right.
+
+    A region is required: the answer file's locale settings take
+    ``language-REGION``, and a bare ``it`` or glibc's ``C`` name no country's
+    formats.
+    """
+    name, _, modifier = locale.partition("@")
+    name = name.split(".", 1)[0]
+    modifier = modifier.split(".", 1)[0].lower()
+    match = _LANGUAGE_RE.fullmatch(name)
+    if not match or (modifier and not _MODIFIER_RE.fullmatch(modifier)):
+        raise BackendError(
+            f"Lingua non valida per Windows: {locale!r}. Scrivila con il paese, come "
+            "it_IT.UTF-8 oppure it-IT."
+        )
+    # A modifier Windows has no word for (glibc has a dozen) is left out
+    # rather than refused: the language and the country are still right.
+    script, variant = _GLIBC_MODIFIERS.get(modifier, ("", ""))
+    parts = [
+        match["language"].lower(),
+        (match["script"] or script).title(),
+        match["region"].upper(),
+        (match["variant"] or variant).lower(),
+    ]
+    return "-".join(part for part in parts if part)
 
 
 def windows_time_zone(timezone: str) -> str:
-    """``Europe/Rome`` -> ``W. Europe Standard Time``."""
+    """``Europe/Rome`` -> ``W. Europe Standard Time``.
+
+    The table is CLDR's, with every name a zone has had: see
+    :mod:`install_os_in_usb.backends.windows_zones`.
+    """
     try:
         return WINDOWS_TIME_ZONES[timezone]
     except KeyError:
-        raise BackendError(
-            f"Fuso orario non supportato per Windows: {timezone}. Scegline uno come "
-            "Europe/Rome, Europe/London, Europe/Berlin, Europe/Paris o UTC."
-        ) from None
+        pass
+    # Usually a typo or the wrong capitals: name what it probably was.
+    by_lower = {name.lower(): name for name in WINDOWS_TIME_ZONES}
+    close = difflib.get_close_matches(timezone.lower(), list(by_lower), n=3, cutoff=0.6)
+    hint = (
+        "Forse intendevi " + ", ".join(by_lower[name] for name in close) + "."
+        if close
+        else "Scrivilo nella forma Continente/Città, come Europe/Rome o Asia/Kolkata."
+    )
+    raise BackendError(f"Fuso orario non riconosciuto: {timezone!r}. {hint}")
 
 
 def computer_name(settings: UserSettings) -> str:
@@ -207,7 +223,7 @@ def validate_windows_settings(settings: UserSettings) -> None:
     if name.lower() in _RESERVED_ACCOUNTS:
         raise BackendError(f"Nome utente riservato da Windows: {name}.")
     host = computer_name(settings)
-    if not _COMPUTER_NAME_RE.match(host) or host.isdigit():
+    if not _COMPUTER_NAME_RE.fullmatch(host) or host.isdigit():
         raise BackendError(
             f"Nome del computer non valido per Windows: {host} (da 1 a 15 lettere, "
             "cifre o trattini, non solo cifre)."

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+
 import pytest
 
 from install_os_in_usb.core import privileges
@@ -80,6 +84,71 @@ def test_windows_elevation_escapes_quotes_in_paths(unprivileged, monkeypatch):
     monkeypatch.setattr(privileges, "elevation_tool", lambda: "uac")
     script = privileges.elevate_command(["qemu.exe", "-cdrom", "D:\\Franco's\\win.iso"])[3]
     assert "'D:\\Franco''s\\win.iso'" in script
+
+
+# What QEMU is really started with on Windows, and the ways an argument can
+# go wrong on its way through PowerShell into another program's command line.
+AWKWARD_ARGUMENTS = [
+    "-drive",
+    r"file=C:\Users\Mario Rossi\Downloads\Win11.iso,format=raw,if=none,id=installiso,media=cdrom",
+    r"C:\Program Files\qemu\share\edk2-x86_64-code.fd",
+    "D:\\Franco's ISOs\\win.iso",
+    'una "citazione" dentro',
+    "C:\\cartella con spazi\\",  # a backslash right before the closing quote
+    r"\\server\share\con spazi\x.iso",
+    "tab\tdentro",
+    "",
+    "senza-spazi",
+    "già fatto",
+    "%PATH% $env:PATH `n $(Get-Date)",
+]
+
+
+@pytest.mark.parametrize("argument", AWKWARD_ARGUMENTS)
+def test_windows_argument_follows_the_rules_programs_parse_by(argument):
+    # The rules of the Microsoft C runtime, which Python's own
+    # subprocess.list2cmdline implements for the same purpose.
+    assert privileges.windows_argument(argument) == subprocess.list2cmdline([argument])
+
+
+def test_windows_elevation_quotes_each_argument_for_the_child(unprivileged, monkeypatch):
+    monkeypatch.setattr(privileges, "elevation_tool", lambda: "uac")
+    iso = r"file=C:\Users\Mario Rossi\Downloads\Win11.iso,format=raw"
+    script = privileges.elevate_command(["qemu.exe", "-drive", iso])[3]
+    # A PowerShell literal holding the argument already quoted for QEMU.
+    assert f"""-ArgumentList @('-drive','"{iso}"')""" in script
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Start-Process is Windows PowerShell")
+def test_every_argument_reaches_the_started_program_as_one_argument(
+    unprivileged, monkeypatch, tmp_path
+):
+    # Issue #40.  Start-Process joins -ArgumentList with spaces and quotes
+    # nothing, so an ISO under C:\Users\Mario Rossi\ reached QEMU as two
+    # arguments.  This runs the real PowerShell and a real child and reads
+    # back what the child received.  Only "-Verb RunAs" is left out, so that
+    # no UAC prompt appears: Start-Process builds the child's command line
+    # from -ArgumentList in the same way with or without it.
+    monkeypatch.setattr(privileges, "elevation_tool", lambda: "uac")
+    folder = tmp_path / "cartella con spazi"
+    folder.mkdir()
+    received = folder / "argv.json"
+    child = folder / "child.py"
+    child.write_text(
+        "import json, sys\n"
+        "with open(sys.argv[1], 'w', encoding='utf-8') as out:\n"
+        "    json.dump(sys.argv[2:], out)\n",
+        encoding="utf-8",
+    )
+    command = privileges.elevate_command(
+        [sys.executable, str(child), str(received), *AWKWARD_ARGUMENTS]
+    )
+    assert " -Verb RunAs" in command[3]
+    command[3] = command[3].replace(" -Verb RunAs", " -WindowStyle Hidden")
+    subprocess.run(
+        command, check=True, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW
+    )
+    assert json.loads(received.read_text(encoding="utf-8")) == AWKWARD_ARGUMENTS
 
 
 def test_no_helper_runs_the_command_unchanged(unprivileged, monkeypatch):

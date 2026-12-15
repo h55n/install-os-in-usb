@@ -114,14 +114,56 @@ def _powershell_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def windows_argument(value: str) -> str:
+    """Quote one argument for a Windows command line, the way programs read it.
+
+    A Windows process receives one string, not a list, and splits it itself.
+    Nearly every program does that with the rules of the Microsoft C runtime
+    (QEMU among them, and ``CommandLineToArgvW`` agrees on arguments):
+
+    * an argument that is empty or holds a space or a tab goes in double quotes;
+    * a double quote inside it is written ``\\"``;
+    * backslashes mean themselves, except right before a double quote, where
+      each one is doubled - including the quote this function closes with, so
+      ``C:\\dir with space\\`` becomes ``"C:\\dir with space\\\\"``.
+
+    Same result as :func:`subprocess.list2cmdline` for a single argument.
+    """
+    needs_quotes = not value or " " in value or "\t" in value
+    pieces = ['"'] if needs_quotes else []
+    backslashes = 0
+    for character in value:
+        if character == "\\":
+            backslashes += 1
+            continue
+        # Pending backslashes are literal before an ordinary character; before
+        # a quote they are doubled, plus one more to escape the quote.
+        pieces.append("\\" * (backslashes * 2 + 1 if character == '"' else backslashes))
+        pieces.append(character)
+        backslashes = 0
+    pieces.append("\\" * (backslashes * 2 if needs_quotes else backslashes))
+    if needs_quotes:
+        pieces.append('"')
+    return "".join(pieces)
+
+
 def _windows_runas(command: list[str]) -> list[str]:
     """Build the PowerShell call that raises a UAC prompt and waits for the result.
 
     ``-Wait`` matters: the caller treats the returned command as the
     installation itself, so it has to block until the real process exits.
+
+    Each argument is quoted twice, for two different readers.
+    ``Start-Process`` joins ``-ArgumentList`` with single spaces and quotes
+    nothing, so an argument with a space - ``file=C:\\Users\\Mario
+    Rossi\\win.iso,format=raw`` - would reach the program as two.
+    :func:`windows_argument` quotes it for the program; the PowerShell
+    literal around that only gets it through PowerShell's own parser intact.
     """
     script = f"Start-Process -FilePath {_powershell_quote(command[0])} -Verb RunAs -Wait"
-    arguments = ",".join(_powershell_quote(argument) for argument in command[1:])
+    arguments = ",".join(
+        _powershell_quote(windows_argument(argument)) for argument in command[1:]
+    )
     if arguments:
         script += f" -ArgumentList @({arguments})"
     return ["powershell", "-NoProfile", "-Command", script]

@@ -41,24 +41,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      # On a release this also checks the tag against the version: a v0.4.0
+      # release must not get a .deb that calls itself 0.3.0, or the other way
+      # round.
       - name: Read the package version
         id: version
-        run: |
-          version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      # The same check as publish.yml: a v0.4.0 release must not get a .deb
-      # that calls itself 0.3.0, or the other way round.
-      - name: Check the tag matches the package version
-        if: github.event_name == 'release'
-        run: |
-          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          tag="${GITHUB_REF_NAME#v}"
-          echo "tag=$tag package=$package_version"
-          if [ "$tag" != "$package_version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $package_version"
-            exit 1
-          fi
+        uses: ./.github/actions/package-version
 
       # build_deb.py builds the wheel with the setuptools it finds, so that
       # one is installed from the pinned file first; pip would otherwise fetch

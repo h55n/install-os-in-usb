@@ -37,27 +37,13 @@ jobs:
             packaging/build-requirements.txt
             packaging/windows/requirements.txt
 
-      # Same check as publish.yml, and before the build rather than after it:
-      # a release whose tag disagrees with the package must not get files
-      # that carry a different version in their names and resources.
-      - name: Check the tag matches the package version
-        if: github.event_name == 'release'
-        shell: bash
-        run: |
-          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          tag="${GITHUB_REF_NAME#v}"
-          echo "tag=$tag package=$package_version"
-          if [ "$tag" != "$package_version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $package_version"
-            exit 1
-          fi
-
+      # On a release this also checks the tag against the version, before the
+      # build rather than after it: a release whose tag disagrees with the
+      # package must not get files that carry a different version in their
+      # names and resources.
       - name: Read the package version
         id: version
-        shell: bash
-        run: |
-          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          echo "version=$package_version" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/package-version
 
       # The runner image ships Inno Setup 6; installing it is only the
       # fallback for an image that stops doing so.  The compiler builds the

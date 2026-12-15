@@ -25,32 +25,18 @@ jobs:
       version: ${{ steps.read.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      # Kept out of the build job: Ubuntu 22.04's own Python is 3.10, which
-      # has no tomllib, and setup-python would put its own lib folder on
+      # Kept out of the build job: Ubuntu 22.04's own Python is 3.10, too old
+      # for the reader, and setup-python would put its own lib folder on
       # LD_LIBRARY_PATH for the smoke test below.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      # On a release this also checks the tag against the version: an
+      # AppImage named 0.3.0 attached to the v0.4.0 release would hand people
+      # the wrong program under the right title.
       - id: read
-        run: |
-          version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      # The tag and the version in the package have to agree, as for PyPI:
-      # an AppImage named 0.3.0 attached to the v0.4.0 release would hand
-      # people the wrong program under the right title.
-      - name: Check the tag matches the package version
-        if: github.event_name == 'release'
-        env:
-          PACKAGE_VERSION: ${{ steps.read.outputs.version }}
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          echo "tag=$tag package=$PACKAGE_VERSION"
-          if [ "$tag" != "$PACKAGE_VERSION" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $PACKAGE_VERSION"
-            exit 1
-          fi
+        uses: ./.github/actions/package-version
 
   appimage:
     name: Build and smoke-test the AppImage

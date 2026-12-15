@@ -8,7 +8,9 @@ the backend is replaced with a recorder.
 from __future__ import annotations
 
 import dataclasses
+import io
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -913,6 +915,56 @@ def test_expand_squashfs_tracks_the_real_extraction(monkeypatch):
     assert len(set(percentages)) > 10  # it moves, step by step
     assert all(message.startswith("Estrazione del sistema") for _, message in events)
     assert len(events) <= linux_offline.EXTRACTION_STEPS + 1  # not one log line per redraw
+
+
+def test_the_progress_bar_is_read_the_way_unsquashfs_really_writes_it(monkeypatch):
+    # The premise of the whole progress display: unsquashfs redraws its bar in
+    # place, so what arrives is ONE line whose pieces are separated by bare
+    # carriage returns, and only universal-newline translation makes lines of
+    # it.  The other tests hand over lines already split.  This one feeds the
+    # bytes through the same wrapper Popen(text=True) puts on the pipe.
+    redraws = b"".join(
+        b"\r[%-21s] %d/214003 %3d%%" % (b"=" * (n * 21 // 214003), n, n * 100 // 214003)
+        for n in (*range(0, 214003, 4280), 214003)
+    )
+    raw = (
+        b"Parallel unsquashfs: Using 8 processors\n"
+        b"185730 inodes (214003 blocks) to write\n\n" + redraws + b"\n\ncreated 160321 files\n"
+    )
+    assert raw.count(b"\r") > 40 and raw.count(b"\n") == 6
+    process = FakeProcess()
+    process.stdout = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")
+    monkeypatch.setattr(linux_offline.subprocess, "Popen", lambda *a, **k: process)
+    events: list[tuple[int | None, str]] = []
+    LinuxOfflineBackend()._expand_squashfs("fs.squashfs", "/root", lambda p, m: events.append(p))
+    assert events[0] == 20 and events[-1] == 70
+    assert events == sorted(events) and len(set(events)) > 10
+
+
+@pytest.mark.skipif(
+    not (shutil.which("mksquashfs") and shutil.which("unsquashfs")),
+    reason="needs squashfs-tools",
+)
+def test_the_real_unsquashfs_draws_its_bar_on_a_pipe(tmp_path):
+    # And the other half of the premise: with its output on a pipe, not a
+    # terminal, unsquashfs still draws the bar, and on stdout.  If it did not,
+    # every faked test would pass while the real bar sat at 20% for minutes.
+    source = tmp_path / "source"
+    source.mkdir()
+    for number in range(200):
+        (source / f"file{number}").write_bytes(os.urandom(4096))
+    image = tmp_path / "filesystem.squashfs"
+    subprocess.run(
+        ["mksquashfs", str(source), str(image), "-noappend", "-no-progress"],
+        check=True, capture_output=True,
+    )
+    events: list[tuple[int | None, str]] = []
+    LinuxOfflineBackend()._expand_squashfs(
+        str(image), str(tmp_path / "root"), lambda p, m: events.append((p, m))
+    )
+    assert events, "unsquashfs drew no progress bar"
+    assert events[-1] == (70, "Estrazione del sistema sulla chiavetta: 100%")
+    assert (tmp_path / "root" / "file0").stat().st_size == 4096
 
 
 def test_copy_progress_reports_each_tenth_with_a_message():

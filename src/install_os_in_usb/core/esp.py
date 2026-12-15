@@ -440,7 +440,17 @@ def _windows_mounted(device: str) -> Iterator[str | None]:
     try:
         yield folder
     finally:
-        _powershell(f"Remove-PartitionAccessPath {target}")
+        removed = _powershell(f"Remove-PartitionAccessPath {target}")
+        if removed.returncode != 0:
+            # Not to be passed over: the user's EFI partition is still
+            # mounted under %TEMP%, and a drive with a mounted volume is
+            # not one to pull out.
+            detail = (removed.stderr or removed.stdout or "").strip()
+            raise BackendError(
+                f"la partizione EFI è rimasta montata in {folder}"
+                + (f" ({detail})" if detail else "")
+                + ": prima di staccare il disco usa «Rimozione sicura dell'hardware»"
+            )
         with contextlib.suppress(OSError):
             os.rmdir(folder)
 
@@ -469,19 +479,26 @@ def check_fallback_loader(device: str) -> BootCheck:
 
     Never raises: the result says what happened.
     """
+    done: BootCheck | None = None
     try:
         with mounted_esp(device) as root:
-            if root is None:
-                return BootCheck("no-esp", (
+            done = (
+                BootCheck("no-esp", (
                     "Attenzione: nessuna partizione EFI trovata sul disco. Il disco "
                     "potrebbe non avviarsi sugli altri PC.",
                 ))
-            return check_and_repair(root)
+                if root is None
+                else check_and_repair(root)
+            )
     except (OSError, subprocess.SubprocessError, BackendError) as exc:
+        if done is not None:
+            # The check was made; what failed is giving the partition back.
+            return BootCheck(done.status, (*done.lines, f"Attenzione: {exc}."))
         return BootCheck("failed", (
             f"Attenzione: controllo dei file di avvio non riuscito ({exc}). Se il disco "
             "non si avvia su un altro PC, sceglilo dal menu di avvio del firmware.",
         ))
+    return done
 
 
 def ensure_fallback_loader(device: str) -> list[str]:

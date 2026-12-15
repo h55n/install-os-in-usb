@@ -416,3 +416,138 @@ def test_linux_mount_never_leaves_the_esp_mounted_when_lost(monkeypatch):
     with pytest.raises(esp.BackendError), esp._linux_mounted("/dev/sdz1"):
         pass
     assert ["udisksctl", "unmount", "-b", "/dev/sdz1", "--no-user-interaction"] in calls
+
+
+# ----------------------------------------------------------------------
+# Finding and mounting the ESP on Windows
+# ----------------------------------------------------------------------
+# Every other test replaces mounted_esp, so without these the code that
+# builds PowerShell command lines and mounts a user's partition never ran.
+ESP_FILTER = "{ $_.GptType -eq '{" + esp.ESP_TYPE_GUID + "}' }"
+
+
+class FakePowerShell:
+    """Answers the three cmdlets _windows_mounted() runs, and remembers them."""
+
+    def __init__(self, partition: str = "1\n", add: int = 0, remove: int = 0) -> None:
+        self.partition, self.add, self.remove = partition, add, remove
+        self.scripts: list[str] = []
+
+    def __call__(self, command, **kwargs):
+        assert command[:3] == ["powershell", "-NoProfile", "-Command"]
+        script = command[3]
+        self.scripts.append(script)
+        if script.startswith("Get-Partition"):
+            return subprocess.CompletedProcess(command, 0, self.partition, "")
+        if script.startswith("Add-PartitionAccessPath"):
+            return subprocess.CompletedProcess(command, self.add, "", "Accesso negato.")
+        if script.startswith("Remove-PartitionAccessPath"):
+            return subprocess.CompletedProcess(command, self.remove, "", "Il volume è in uso.")
+        raise AssertionError(f"unexpected script: {script}")
+
+
+@pytest.fixture
+def powershell(monkeypatch, tmp_path):
+    fake = FakePowerShell()
+    monkeypatch.setattr(esp.subprocess, "run", fake)
+    folder = tmp_path / "install-os-in-usb-esp-x"
+    monkeypatch.setattr(esp.tempfile, "mkdtemp", lambda prefix: folder.mkdir() or str(folder))
+    fake.folder = folder
+    return fake
+
+
+def test_windows_mounts_the_esp_of_that_disk_on_an_empty_folder(powershell):
+    with esp._windows_mounted(r"\\.\PhysicalDrive3") as root:
+        assert root == str(powershell.folder)
+        assert powershell.folder.is_dir()
+    target = f"-DiskNumber 3 -PartitionNumber 1 -AccessPath '{powershell.folder}\\'"
+    assert powershell.scripts == [
+        f"Get-Partition -DiskNumber 3 | Where-Object {ESP_FILTER} | "
+        "Select-Object -First 1 -ExpandProperty PartitionNumber",
+        f"Add-PartitionAccessPath {target}",
+        f"Remove-PartitionAccessPath {target}",
+    ]
+    assert not powershell.folder.exists()
+
+
+def test_a_folder_with_an_apostrophe_cannot_end_the_powershell_string(
+    powershell, monkeypatch, tmp_path
+):
+    # %TEMP% is under the user's own folder: C:\Users\D'Amico\AppData\...
+    folder = tmp_path / "D'Amico" / "install-os-in-usb-esp-x"
+    monkeypatch.setattr(
+        esp.tempfile, "mkdtemp", lambda prefix: folder.mkdir(parents=True) or str(folder)
+    )
+    with esp._windows_mounted(r"\\.\PhysicalDrive3"):
+        pass
+    quoted = str(folder).replace("'", "''")
+    assert f"-AccessPath '{quoted}\\'" in powershell.scripts[1]
+    assert powershell.scripts[1].count("'") % 2 == 0
+
+
+def test_a_windows_disk_without_an_esp_is_not_mounted(powershell):
+    powershell.partition = "\n"
+    with esp._windows_mounted(r"\\.\PhysicalDrive3") as root:
+        assert root is None
+    assert len(powershell.scripts) == 1
+
+
+def test_a_name_that_is_not_a_windows_disk_is_never_passed_to_powershell(powershell):
+    with esp._windows_mounted("/dev/sdz; Remove-Item C:\\") as root:
+        assert root is None
+    assert powershell.scripts == []
+
+
+def test_a_failed_windows_mount_is_an_error_and_leaves_no_folder(powershell):
+    powershell.add = 1
+    with pytest.raises(esp.BackendError, match="Accesso negato"), esp._windows_mounted(
+        r"\\.\PhysicalDrive3"
+    ):
+        pass
+    assert not powershell.folder.exists()
+    assert not any(script.startswith("Remove-") for script in powershell.scripts)
+
+
+def test_a_failed_windows_unmount_is_reported_not_passed_over(powershell):
+    # The partition stays mounted under %TEMP%: the drive is not safe to pull.
+    powershell.remove = 1
+    with pytest.raises(esp.BackendError, match="rimasta montata") as stuck, esp._windows_mounted(
+        r"\\.\PhysicalDrive3"
+    ):
+        pass
+    assert "Il volume è in uso" in str(stuck.value)
+    assert str(powershell.folder) in str(stuck.value)
+    assert powershell.folder.exists()  # still a mount point: not ours to remove
+
+
+def test_the_check_is_still_reported_when_only_the_unmount_failed(powershell, monkeypatch):
+    monkeypatch.setattr(esp.platform, "system", lambda: "Windows")
+    powershell.remove = 1
+    make_esp(powershell.folder.parent / "esp", {"EFI/Microsoft/Boot/bootmgfw.efi": b"bootmgr"})
+    monkeypatch.setattr(
+        esp.tempfile, "mkdtemp", lambda prefix: str(powershell.folder.parent / "esp")
+    )
+    check = esp.check_fallback_loader(r"\\.\PhysicalDrive3")
+    assert check.status == "repaired" and check.bootable
+    assert "Aggiunto EFI/BOOT/BOOTX64.EFI" in check.lines[0]
+    assert "rimasta montata" in check.lines[-1]
+
+
+@pytest.mark.parametrize(
+    ("system", "expected"), [("Windows", "windows"), ("Linux", "linux"), ("Darwin", None)]
+)
+def test_mounted_esp_goes_to_the_code_for_this_system(monkeypatch, system, expected):
+    @contextlib.contextmanager
+    def windows(device):
+        yield "windows"
+
+    @contextlib.contextmanager
+    def linux(partition):
+        yield "linux"
+
+    monkeypatch.setattr(esp.platform, "system", lambda: system)
+    monkeypatch.setattr(esp, "_windows_mounted", windows)
+    monkeypatch.setattr(esp, "_linux_mounted", linux)
+    monkeypatch.setattr(esp, "linux_esp_partition", lambda device: "/dev/sdz1")
+    with esp.mounted_esp("/dev/sdz") as root:
+        assert root == expected

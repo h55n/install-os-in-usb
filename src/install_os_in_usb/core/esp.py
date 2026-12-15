@@ -47,8 +47,11 @@ from install_os_in_usb.core import proc, unmount
 ESP_TYPE_GUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 
 REMOVABLE_PATH = "EFI/BOOT/BOOTX64.EFI"
+# What shim, started as BOOTX64.EFI, looks for in its own directory: its
+# fallback program first and, when that is not there, GRUB.
+SHIM_FALLBACK = "EFI/BOOT/fbx64.efi"
+SHIM_SECOND_STAGE = "EFI/BOOT/grubx64.efi"
 _WINDOWS_LOADER = "efi/microsoft/boot/bootmgfw.efi"
-_SHIM_FALLBACK = "efi/boot/fbx64.efi"
 # Windows' directory is recognised by its own rule.  Every other directory
 # under EFI/ is a candidate, EFI/BOOT included: an installer can leave its
 # loader there under its own name and never create BOOTX64.EFI.
@@ -107,6 +110,9 @@ class FallbackPlan:
     copies: tuple[tuple[str, str], ...] = ()
     source: str = ""
     notes: tuple[str, ...] = field(default=())
+    # Whether BOOTX64.EFI is shim, when the plan itself put it there; ``None``
+    # when somebody else did and nobody can say.  See fallback_verdict().
+    shim: bool | None = None
 
 
 def plan_fallback(files: dict[str, str]) -> FallbackPlan:
@@ -116,16 +122,11 @@ def plan_fallback(files: dict[str, str]) -> FallbackPlan:
     spelling: FAT does not care about case, installers do not agree on it.
     """
     notes: tuple[str, ...] = ()
-    if _SHIM_FALLBACK in files:
-        notes = (
-            "Nota: sul disco c'è fbx64.efi di shim: al primo avvio su ogni PC verrà "
-            "aggiunta una voce di avvio nel firmware di quel PC.",
-        )
     if REMOVABLE_PATH.lower() in files:
-        return FallbackPlan("ok", notes=notes)
+        return FallbackPlan("ok")
     if _WINDOWS_LOADER in files:
         source = files[_WINDOWS_LOADER]
-        return FallbackPlan("repair", ((source, REMOVABLE_PATH),), source, notes)
+        return FallbackPlan("repair", ((source, REMOVABLE_PATH),), source, shim=False)
 
     vendors = sorted(
         {
@@ -161,7 +162,11 @@ def plan_fallback(files: dict[str, str]) -> FallbackPlan:
             # Last: firmware starts BOOTX64.EFI as soon as it exists, so by
             # then everything it loads has to be in place.
             copies.append((first, REMOVABLE_PATH))
-            return FallbackPlan("repair", tuple(copies), first, notes)
+            # Only the shim that asks for fbx64.efi and grubx64.efi by those
+            # names is "shim" to fallback_verdict(); of another one built
+            # with other names nothing is assumed.
+            shim = True if layout.first == "shimx64.efi" else None if layout.required else False
+            return FallbackPlan("repair", tuple(copies), first, notes, shim)
     kernels = sorted(files[path] for path in files if _KERNEL_IMAGES.match(path))
     if kernels:
         notes = (
@@ -182,6 +187,76 @@ def esp_files(root: str) -> dict[str, str]:
             relative = relative.replace(os.sep, "/")
             found[relative.lower()] = relative
     return found
+
+
+def fallback_verdict(files: dict[str, str], shim: bool | None = None) -> str | None:
+    """What to do with shim's ``fbx64.efi``: ``"remove"``, ``"keep"`` or ``None``.
+
+    ``None`` means it is not there.  ``shim`` says whether ``BOOTX64.EFI`` is
+    known to be shim (``True``), known not to be (``False``) or unknown.
+
+    Started as ``BOOTX64.EFI`` with ``fbx64.efi`` next to it, shim runs that
+    instead of GRUB: it writes a boot entry for the drive into the firmware
+    of the PC it was started on and reboots.  On a drive made to be carried
+    from PC to PC that is an entry left behind on every one of them, and it
+    has caused boot loops.  So it is removed - but only when the drive starts
+    without it:
+
+    * ``grubx64.efi`` is next to ``BOOTX64.EFI``, where shim finds it; or
+    * ``BOOTX64.EFI`` is not shim, and then nothing ever reads ``fbx64.efi``.
+
+    Otherwise it stays, because it is what starts the drive.  That is how
+    Ubuntu and Fedora install: shim as ``BOOTX64.EFI`` with ``fbx64.efi`` and
+    no ``grubx64.efi`` beside it, GRUB being in ``EFI/<vendor>/`` where only
+    ``fbx64.efi`` knows to look.  Without it shim stops at "Failed to open
+    \\EFI\\BOOT\\grubx64.efi".
+
+    Every backend goes through this one rule.
+    """
+    if SHIM_FALLBACK.lower() not in files:
+        return None
+    if shim is False or SHIM_SECOND_STAGE.lower() in files:
+        return "remove"
+    return "keep"
+
+
+def settle_shim_fallback(
+    root: str, files: dict[str, str], shim: bool | None = None
+) -> list[str]:
+    """Apply :func:`fallback_verdict` to the ESP at ``root``; lines for the log."""
+    verdict = fallback_verdict(files, shim)
+    if verdict == "remove":
+        os.unlink(os.path.join(root, *files[SHIM_FALLBACK.lower()].split("/")))
+        return ["Rimosso fbx64.efi: nessuna voce verrà scritta nel firmware dei PC."]
+    if verdict == "keep":
+        return [
+            "Nota: sul disco c'è fbx64.efi di shim: al primo avvio su ogni PC verrà "
+            "aggiunta una voce di avvio nel firmware di quel PC. È rimasto dov'è perché, "
+            "senza grubx64.efi accanto a BOOTX64.EFI, è ciò che fa partire il disco."
+        ]
+    return []
+
+
+def check_removable_loader(root: str, shim: bool | None = None) -> list[str]:
+    """Check the removable path of an ESP an installer has just written.
+
+    Raises :class:`BackendError` when the drive would not start on another
+    PC: no ``BOOTX64.EFI``, or - when the caller knows it is shim - no
+    ``grubx64.efi`` next to it for shim to start.  Otherwise settles
+    ``fbx64.efi`` and returns lines for the log.
+    """
+    files = esp_files(root)
+    if REMOVABLE_PATH.lower() not in files:
+        raise BackendError(
+            "Sulla partizione EFI manca EFI/BOOT/BOOTX64.EFI: il disco non si "
+            "avvierebbe sugli altri PC."
+        )
+    if shim and SHIM_SECOND_STAGE.lower() not in files:
+        raise BackendError(
+            "EFI/BOOT/BOOTX64.EFI è shim, ma accanto non c'è grubx64.efi: il disco si "
+            "fermerebbe all'avvio con «Failed to open \\EFI\\BOOT\\grubx64.efi»."
+        )
+    return settle_shim_fallback(root, files, shim)
 
 
 def _copy_into_place(root: str, source: str, destination: str) -> None:
@@ -212,25 +287,26 @@ def _copy_into_place(root: str, source: str, destination: str) -> None:
 
 def repair_fallback(root: str) -> list[str]:
     """Apply :func:`plan_fallback` to the ESP mounted at ``root``."""
-    plan = plan_fallback(esp_files(root))
-    messages = list(plan.notes)
+    files = esp_files(root)
+    plan = plan_fallback(files)
     if plan.status == "ok":
         return [
             "EFI/BOOT/BOOTX64.EFI presente: il disco si avvia anche su altri PC UEFI.",
-            *messages,
+            *settle_shim_fallback(root, files, plan.shim),
         ]
     if plan.status == "missing":
         return [
             "Attenzione: sulla partizione EFI non c'è un bootloader riconosciuto. "
             "Il disco potrebbe avviarsi solo nella macchina virtuale.",
-            *messages,
+            *plan.notes,
         ]
     for source, destination in plan.copies:
         _copy_into_place(root, source, destination)
     return [
         f"Aggiunto EFI/BOOT/BOOTX64.EFI (copia di {plan.source}): senza, il disco si "
         "sarebbe avviato solo nella macchina virtuale.",
-        *messages,
+        *plan.notes,
+        *settle_shim_fallback(root, esp_files(root), plan.shim),
     ]
 
 

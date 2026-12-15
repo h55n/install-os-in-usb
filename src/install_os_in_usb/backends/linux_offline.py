@@ -57,7 +57,7 @@ from install_os_in_usb.backends.base import (
     Requirement,
     UserSettings,
 )
-from install_os_in_usb.core import disks, privileges, proc, unmount
+from install_os_in_usb.core import disks, esp, privileges, proc, unmount
 
 # The ISO9660 logical sector size.  Every extent address is in these units.
 SECTOR_SIZE = 2048
@@ -142,11 +142,6 @@ REGENERATE_INITRAMFS = (
     "elif command -v update-initramfs >/dev/null 2>&1; then update-initramfs -u -k all; "
     "else echo 'nessun generatore di initramfs (dracut o initramfs-tools)' >&2; exit 1; fi"
 )
-
-# The removable media path GRUB is installed at, and shim's fallback binary,
-# relative to the ESP.
-REMOVABLE_LOADER = os.path.join("EFI", "BOOT", "BOOTX64.EFI")
-SHIM_FALLBACK = os.path.join("EFI", "BOOT", "fbx64.efi")
 
 # ISO9660 directory record flag bit 7: file has additional extents (> 4 GiB).
 _ISO_FLAG_MULTI_EXTENT = 0x80
@@ -1037,32 +1032,30 @@ class LinuxOfflineBackend:
         for command in bootloader_commands(root, secure_boot):
             self._run_command(command.argv, command.stdin, forward=progress)
 
-        esp = os.path.join(root, ESP_MOUNT.lstrip("/"))
+        esp_root = os.path.join(root, ESP_MOUNT.lstrip("/"))
         progress(92, "Controllo dell'avvio su altri PC…")
-        self._check_removable_loader(esp, progress)
+        self._check_removable_loader(esp_root, progress, shim=secure_boot)
 
-    def _check_removable_loader(self, esp: str, progress: ProgressCallback) -> None:
+    def _check_removable_loader(
+        self, esp_root: str, progress: ProgressCallback, shim: bool | None = None
+    ) -> None:
         """Make sure the drive boots from the removable media path, and only that.
 
         Firmware that finds no boot entry for the drive - which is every PC
         but none - starts ``EFI/BOOT/BOOTX64.EFI``.  If it is missing the
-        drive boots nowhere, so that is an error.  shim's ``fbx64.efi`` next
-        to it would instead write a boot entry into the NVRAM of every PC the
-        drive is started on, and has caused boot loops; grub-install never
-        removes an old copy, so it is removed here.
+        drive boots nowhere.  With Secure Boot that file is shim (``shim``),
+        which starts ``grubx64.efi`` from its own directory: without it the
+        drive stops just as surely, so that is an error too.
+
+        The files, the rule for shim's ``fbx64.efi`` and the reasons are in
+        :mod:`install_os_in_usb.core.esp`, shared with the other backends.
         """
-        if not os.path.isfile(os.path.join(esp, REMOVABLE_LOADER)):
-            raise BackendError(
-                "grub-install non ha creato EFI/BOOT/BOOTX64.EFI: la chiavetta non si "
-                "avvierebbe sugli altri PC."
-            )
-        fallback = os.path.join(esp, SHIM_FALLBACK)
-        if os.path.isfile(fallback):
-            try:
-                os.unlink(fallback)
-            except OSError as exc:
-                raise BackendError(f"Impossibile rimuovere {fallback}: {exc}") from exc
-            progress(None, "Rimosso fbx64.efi: nessuna voce verrà scritta nel firmware dei PC.")
+        try:
+            lines = esp.check_removable_loader(esp_root, shim)
+        except OSError as exc:
+            raise BackendError(f"Impossibile sistemare i file di avvio: {exc}") from exc
+        for line in lines:
+            progress(None, line)
         progress(None, "EFI/BOOT/BOOTX64.EFI presente: la chiavetta si avvia su altri PC UEFI.")
 
     # ------------------------------------------------------------------

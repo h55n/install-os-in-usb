@@ -98,11 +98,31 @@ def test_nothing_usable_is_reported_as_missing():
     assert esp.plan_fallback({}).status == "missing"
 
 
-def test_shims_fallback_is_mentioned_but_kept():
-    # Distributions rely on it when EFI/BOOT has no grubx64.efi of its own.
-    plan = esp.plan_fallback(files("EFI/BOOT/BOOTX64.EFI", "EFI/BOOT/fbx64.efi"))
-    assert plan.status == "ok"
-    assert any("fbx64.efi" in note for note in plan.notes)
+# ----------------------------------------------------------------------
+# shim's fbx64.efi: one rule for every backend
+# ----------------------------------------------------------------------
+def test_shims_fallback_is_kept_when_it_is_what_starts_the_drive():
+    # Ubuntu and Fedora: shim as BOOTX64.EFI, GRUB only in EFI/<vendor>/.
+    # Without fbx64.efi shim would look for EFI/BOOT/grubx64.efi and stop.
+    ubuntu = files(
+        "EFI/BOOT/BOOTX64.EFI", "EFI/BOOT/fbx64.efi", "EFI/BOOT/mmx64.efi",
+        "EFI/ubuntu/shimx64.efi", "EFI/ubuntu/grubx64.efi", "EFI/ubuntu/BOOTX64.CSV",
+    )
+    assert esp.fallback_verdict(ubuntu) == "keep"
+    assert esp.fallback_verdict(ubuntu, shim=True) == "keep"
+
+
+def test_shims_fallback_goes_when_the_drive_starts_without_it():
+    complete = files("EFI/BOOT/BOOTX64.EFI", "EFI/BOOT/grubx64.efi", "EFI/BOOT/fbx64.efi")
+    assert esp.fallback_verdict(complete) == "remove"
+    assert esp.fallback_verdict(complete, shim=True) == "remove"
+    # BOOTX64.EFI is known not to be shim: nothing ever reads fbx64.efi.
+    bare = files("EFI/BOOT/BOOTX64.EFI", "EFI/BOOT/fbx64.efi")
+    assert esp.fallback_verdict(bare, shim=False) == "remove"
+
+
+def test_no_fallback_no_verdict():
+    assert esp.fallback_verdict(files("EFI/BOOT/BOOTX64.EFI", "EFI/BOOT/grubx64.efi")) is None
 
 
 # ----------------------------------------------------------------------
@@ -179,6 +199,69 @@ def test_a_copy_that_fails_half_way_leaves_no_loader_to_start(tmp_path, monkeypa
     boot = tmp_path / "EFI" / "BOOT"
     assert sorted(path.name for path in boot.iterdir()) == ["grubx64.efi"]
     assert (boot / "grubx64.efi").read_bytes() == b"grub"
+
+
+def test_repair_keeps_the_fallback_an_installed_ubuntu_depends_on(tmp_path):
+    make_esp(tmp_path, {
+        "EFI/BOOT/BOOTX64.EFI": b"shim", "EFI/BOOT/fbx64.efi": b"fb",
+        "EFI/ubuntu/shimx64.efi": b"shim", "EFI/ubuntu/grubx64.efi": b"grub",
+    })
+    messages = esp.repair_fallback(str(tmp_path))
+    assert (tmp_path / "EFI" / "BOOT" / "fbx64.efi").exists()
+    assert any("fbx64.efi" in message and "rimasto" in message for message in messages)
+
+
+def test_repair_removes_the_fallback_once_the_chain_is_complete_without_it(tmp_path):
+    make_esp(tmp_path, {
+        "EFI/BOOT/BOOTX64.EFI": b"shim", "EFI/BOOT/grubx64.efi": b"grub",
+        "EFI/BOOT/fbx64.efi": b"fb",
+    })
+    messages = esp.repair_fallback(str(tmp_path))
+    boot = tmp_path / "EFI" / "BOOT"
+    assert sorted(path.name for path in boot.iterdir()) == ["BOOTX64.EFI", "grubx64.efi"]
+    assert any("Rimosso fbx64.efi" in message for message in messages)
+
+
+def test_a_repair_that_installs_shim_and_grub_drops_a_stale_fallback(tmp_path):
+    make_esp(tmp_path, {
+        "EFI/debian/shimx64.efi": b"shim", "EFI/debian/grubx64.efi": b"grub",
+        "EFI/BOOT/fbx64.efi": b"fb",
+    })
+    esp.repair_fallback(str(tmp_path))
+    boot = tmp_path / "EFI" / "BOOT"
+    assert sorted(path.name for path in boot.iterdir()) == ["BOOTX64.EFI", "grubx64.efi"]
+
+
+# ----------------------------------------------------------------------
+# An ESP an installer has just written
+# ----------------------------------------------------------------------
+def test_a_freshly_written_esp_needs_the_removable_loader(tmp_path):
+    make_esp(tmp_path, {"EFI/debian/grubx64.efi": b"grub"})
+    with pytest.raises(esp.BackendError, match=r"BOOTX64\.EFI"):
+        esp.check_removable_loader(str(tmp_path))
+
+
+def test_shim_without_grub_next_to_it_is_not_a_portable_drive(tmp_path):
+    # The signed GRUB went to EFI/debian instead: BOOTX64.EFI exists, and
+    # the first real PC stops at "Failed to open \EFI\BOOT\grubx64.efi".
+    make_esp(tmp_path, {"EFI/BOOT/BOOTX64.EFI": b"shim", "EFI/debian/grubx64.efi": b"grub"})
+    with pytest.raises(esp.BackendError, match=r"grubx64\.efi"):
+        esp.check_removable_loader(str(tmp_path), shim=True)
+
+
+def test_a_bare_loader_needs_nothing_next_to_it(tmp_path):
+    make_esp(tmp_path, {"EFI/BOOT/BOOTX64.EFI": b"grub"})
+    assert esp.check_removable_loader(str(tmp_path), shim=False) == []
+
+
+def test_a_complete_shim_chain_passes_and_loses_its_fallback(tmp_path):
+    make_esp(tmp_path, {
+        "EFI/BOOT/BOOTX64.EFI": b"shim", "EFI/BOOT/grubx64.efi": b"grub",
+        "EFI/BOOT/mmx64.efi": b"mm", "EFI/BOOT/fbx64.efi": b"fb",
+    })
+    messages = esp.check_removable_loader(str(tmp_path), shim=True)
+    assert not (tmp_path / "EFI" / "BOOT" / "fbx64.efi").exists()
+    assert any("Rimosso fbx64.efi" in message for message in messages)
 
 
 def test_repair_warns_when_there_is_nothing_to_copy(tmp_path):

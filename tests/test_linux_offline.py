@@ -651,7 +651,9 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
             # on some versions shim's fallback, which has to go.
             boot = os.path.join(argv[1], "boot", "efi", "EFI", "BOOT")
             os.makedirs(boot, exist_ok=True)
-            for name in ("BOOTX64.EFI", "fbx64.efi"):
+            # With Secure Boot BOOTX64.EFI is shim, with the GRUB it starts beside it.
+            signed = ("grubx64.efi",) if "--uefi-secure-boot" in argv else ()
+            for name in ("BOOTX64.EFI", "fbx64.efi", *signed):
                 with open(os.path.join(boot, name), "wb") as handle:
                     handle.write(b"efi")
 
@@ -1343,8 +1345,8 @@ def test_run_removes_the_shim_fallback_and_says_so(orchestration, monkeypatch):
     leftovers: list[list[str]] = []
     original = backend._check_removable_loader
 
-    def check(esp, progress):
-        original(esp, progress)
+    def check(esp, progress, shim=None):
+        original(esp, progress, shim)
         leftovers.append(sorted(os.listdir(os.path.join(esp, "EFI", "BOOT"))))
 
     monkeypatch.setattr(backend, "_check_removable_loader", check)
@@ -1372,6 +1374,53 @@ def test_check_removable_loader_removes_fbx64_and_keeps_the_rest(tmp_path):
     assert (boot / "BOOTX64.EFI").exists()
     assert (boot / "grubx64.efi").exists()
     assert any("fbx64.efi" in m for m in messages)
+
+
+def test_shim_without_its_grub_is_not_reported_as_portable(tmp_path):
+    # With Secure Boot BOOTX64.EFI is shim, and shim starts grubx64.efi from
+    # its own directory.  A GRUB that went to EFI/debian instead leaves a
+    # drive that stops at "Failed to open \\EFI\\BOOT\\grubx64.efi".
+    backend = LinuxOfflineBackend()
+    (tmp_path / "EFI" / "BOOT").mkdir(parents=True)
+    (tmp_path / "EFI" / "BOOT" / "BOOTX64.EFI").write_bytes(b"shim")
+    (tmp_path / "EFI" / "debian").mkdir()
+    (tmp_path / "EFI" / "debian" / "grubx64.efi").write_bytes(b"grub")
+    messages: list[str] = []
+    with pytest.raises(BackendError, match=r"grubx64\.efi"):
+        backend._check_removable_loader(
+            str(tmp_path), lambda p, m: messages.append(m), shim=True
+        )
+    assert not any("si avvia su altri PC" in message for message in messages)
+
+
+@pytest.mark.parametrize(
+    ("layout", "left"),
+    [
+        # The chain is complete without it: it goes.
+        (("BOOTX64.EFI", "grubx64.efi", "fbx64.efi"), ["BOOTX64.EFI", "grubx64.efi"]),
+        # It is what starts the drive: it stays.
+        (("BOOTX64.EFI", "fbx64.efi"), ["BOOTX64.EFI", "fbx64.efi"]),
+    ],
+)
+def test_both_backends_treat_the_shim_fallback_the_same_way(tmp_path, layout, left):
+    from install_os_in_usb.core import esp
+
+    trees = []
+    for name in ("offline", "vm"):
+        boot = tmp_path / name / "EFI" / "BOOT"
+        boot.mkdir(parents=True)
+        for file_name in layout:
+            (boot / file_name).write_bytes(b"efi")
+        trees.append(boot)
+    # Offline Linux mode, after grub-install; VM mode, after the installer.
+    LinuxOfflineBackend()._check_removable_loader(str(tmp_path / "offline"), lambda p, m: None)
+    esp.repair_fallback(str(tmp_path / "vm"))
+    assert [sorted(path.name for path in boot.iterdir()) for boot in trees] == [left, left]
+
+
+def test_the_loader_names_live_in_core_esp_only():
+    assert not hasattr(linux_offline, "REMOVABLE_LOADER")
+    assert not hasattr(linux_offline, "SHIM_FALLBACK")
 
 
 def test_run_uses_secure_boot_when_the_image_is_signed(orchestration, monkeypatch):

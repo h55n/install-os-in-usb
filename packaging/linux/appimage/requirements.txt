@@ -1,0 +1,18 @@
+# PySide6 for the AppImage, installed with --require-hashes.
+#
+# Only PySide6-Essentials (QtCore, QtGui, QtWidgets and the other core
+# modules), not the PySide6 meta-package: that one also pulls PySide6-Addons
+# (WebEngine, Multimedia, 3D, ...), which the program never imports and which
+# would roughly double the size of the AppImage.
+#
+# Pinned with hashes so that every rebuild bundles exactly the Qt that was
+# tested. Only the x86_64 Linux wheels are listed. To move to a new release,
+# change both versions and take the sha256 of each manylinux x86_64 wheel from
+# https://pypi.org/project/PySide6-Essentials/#files and
+# https://pypi.org/project/shiboken6/#files
+# The wheels are tagged manylinux_2_34, so the AppImage needs glibc 2.34 or
+# newer on the machine that runs it.
+PySide6-Essentials==6.12.1 \
+    --hash=sha256:a00502f8690532b30eb5a40fc2b9268cb43448c668030812f29b542c09f5cec2
+shiboken6==6.12.1 \
+    --hash=sha256:d03e14ac31e1c14929ac3962120000165a14d87ffef518c6b06457786c1b6f03

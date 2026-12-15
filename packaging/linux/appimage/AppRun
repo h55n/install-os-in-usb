@@ -1,0 +1,18 @@
+#!/bin/sh
+# Entry point of the AppImage: start the bundled Python on the program and
+# hand it every argument unchanged (--version, --self-test, Qt options).
+#
+# Nothing is exported on purpose. The program runs host tools
+# (qemu-system-x86_64, parted, mkfs.*, unsquashfs, chroot, ...) that must load
+# the host's own libraries, so LD_LIBRARY_PATH and PYTHONHOME are left alone:
+# Python and Qt find the bundled libraries through their relative RPATHs.
+#
+# -I (isolated mode) makes Python ignore PYTHONPATH, PYTHONHOME, the user's
+# site-packages and the current directory. A Python set up on the host, which
+# "sudo -E" hands on to root as well, cannot leak modules into the bundle.
+#
+# The folder is taken from this file's own path rather than from $APPDIR,
+# which may have been inherited from another AppImage.
+set -e
+here=$(dirname -- "$(readlink -f -- "$0")")
+exec "$here/usr/python/bin/python3" -I -m install_os_in_usb "$@"

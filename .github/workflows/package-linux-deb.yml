@@ -7,11 +7,21 @@ name: Linux .deb package
 # dependency or a file the package forgot; only the installed package can.
 on:
   pull_request:
+    # What goes into this package and nothing else: a change to the AppImage
+    # or to the Windows installer does not rebuild the .deb. The licence
+    # texts are not listed, the package refers to /usr/share/common-licenses.
     paths:
       - "src/**"
-      - "packaging/**"
       - "pyproject.toml"
+      - "packaging/linux/deb/**"
+      # The desktop entry and the AppStream metadata, shared with the
+      # AppImage.
+      - "packaging/linux/*"
+      # What all three packages share: the reader of pyproject.toml and the
+      # pinned build backend.
+      - "packaging/*"
       - ".github/workflows/package-linux-deb.yml"
+      - ".github/actions/package-version/**"
   workflow_dispatch:
   # A published release gets the tested package attached to it:
   # release-packages.yml calls this workflow and uploads what it built. That

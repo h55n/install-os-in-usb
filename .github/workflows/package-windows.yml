@@ -8,11 +8,21 @@ name: Windows package
 # never need Python or pip; nothing here can write to the repository.
 on:
   pull_request:
+    # What goes into this package and nothing else: a change to the AppImage
+    # or to the .deb does not rebuild the Windows files.
     paths:
       - "src/**"
-      - "packaging/**"
       - "pyproject.toml"
+      - "packaging/windows/**"
+      # What all three packages share: the reader of pyproject.toml and the
+      # pinned build backend.
+      - "packaging/*"
+      # Shipped next to the program.
+      - "LICENSE"
+      - "THIRD-PARTY-LICENSES.md"
+      - "licenses/**"
       - ".github/workflows/package-windows.yml"
+      - ".github/actions/package-version/**"
   workflow_dispatch:
   workflow_call:
 

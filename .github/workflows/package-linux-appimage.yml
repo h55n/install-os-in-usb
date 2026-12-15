@@ -7,11 +7,23 @@ name: Package (Linux AppImage)
 # repository.
 on:
   pull_request:
+    # What goes into this package and nothing else: a change to the Windows
+    # installer or to the .deb does not rebuild the AppImage.
     paths:
       - "src/**"
-      - "packaging/**"
       - "pyproject.toml"
+      - "packaging/linux/appimage/**"
+      # The desktop entry and the AppStream metadata, shared with the .deb.
+      - "packaging/linux/*"
+      # What all three packages share: the reader of pyproject.toml and the
+      # pinned build backend.
+      - "packaging/*"
+      # Shipped inside the image.
+      - "LICENSE"
+      - "THIRD-PARTY-LICENSES.md"
+      - "licenses/**"
       - ".github/workflows/package-linux-appimage.yml"
+      - ".github/actions/package-version/**"
   workflow_dispatch:
   workflow_call:
 

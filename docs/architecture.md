@@ -27,6 +27,7 @@
 | `core/esp.py` | Checks, and repairs, `EFI\BOOT\BOOTX64.EFI` on a drive's EFI partition. |
 | `core/fatimage.py` | Builds the 1.44 MB FAT12 image that carries VM mode's answer file. |
 | `core/report.py` | The header of the log saved with **Salva registro…**. |
+| `core/proc.py` | Starts child processes without opening a console window on Windows. |
 | `backends/base.py` | Types shared by every backend: request, settings, errors. |
 | `backends/registry.py` | Which engine serves which mode, and that mode's requirements. The GUI asks here instead of importing backends one by one. |
 | `backends/vm.py` | The QEMU engine (v0.1). |
@@ -52,7 +53,6 @@ These are deliberate; please do not "optimise" them away without a hardware test
 | User-mode networking | Lets the installer fetch updates and language packs without needing privileges for a bridge. |
 | Optional TPM 2.0 | Windows 11 checks for TPM 2.0 and Secure Boot. When `swtpm` is installed the backend starts an emulated TPM in the per-run temporary directory and passes its socket to QEMU through `-tpmdev emulator` and `-device tpm-tis`. Without `swtpm` the command is unchanged and the registry bypass still works. |
 | Optional Secure Boot | The other half of the Windows 11 check. When the user asks for it, the firmware pair comes from `SECURE_BOOT_FIRMWARE_PAIRS` instead and the machine gains `smm=on`, `-global driver=cfi.pflash01,property=secure,value=on` and `-global ICH9-LPC.disable_s3=1`: the firmware keeps the key store in SMRAM, so it is only tamper-proof while the code image stays read-only, and edk2 asks for S3 to be off with an SMM build. Asking for Secure Boot without the firmware installed is an **error, not a fallback** — the ordinary firmware would start, run for half an hour and then fail the very check the user asked to pass. A run with Secure Boot off keeps exactly the command line it had before. |
-
 | Answer-file stick for Windows ISOs | Setup reads `autounattend.xml` from removable drives, so a read-only 1.44 MB FAT12 image built in Python is attached as `usb-storage`. It answers no question; it stops device encryption sealing BitLocker to the emulated TPM, turns hibernation off and sets SAN policy 4. A Windows ISO is recognised by its volume label (`CCCOMA_X64FRE_…`, `ESD-ISO`) or by `sources/` and `bootmgr` in its tree. `PortableOperatingSystem` is deliberately not set (KB 2778881). |
 | Boot files checked afterwards | Boot entries the installer registers live in this run's copy of `OVMF_VARS`, which is thrown away. After a successful run the drive's ESP is mounted (udisks on Linux, an access path on Windows) and, if `EFI\BOOT\BOOTX64.EFI` is missing, the installed loader is copied there. Best effort: it reports, it never fails the run. |
 

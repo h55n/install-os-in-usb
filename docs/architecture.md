@@ -23,8 +23,9 @@
 | `gui/worker.py` | `QThread` that runs a backend and reports back through signals. |
 | `core/disks.py` | Removable drive detection (`lsblk` on Linux, `Get-Disk` on Windows) and the checks that keep the program away from the wrong drive (see *Disk safety*). |
 | `core/privileges.py` | Elevation: `pkexec`/`sudo` on Linux, UAC on Windows; how this build was started, to say how to restart it as administrator. |
+| `core/proc.py` | The one way a program is started: on Windows, without a console window of its own. Every `subprocess` call in the package passes `proc.no_window_flags()`, and a test reads the source and fails on any call that does not. |
 | `core/unmount.py` | Releases the target drive before it is written to. |
-| `core/esp.py` | Checks, and repairs, `EFI\BOOT\BOOTX64.EFI` on a drive's EFI partition. |
+| `core/esp.py` | Checks, and repairs, `EFI\BOOT\BOOTX64.EFI` on a drive's EFI partition, for every mode: the loader names, the shim chain and the one rule for shim's `fbx64.efi` live here. |
 | `core/fatimage.py` | Builds the 1.44 MB FAT12 image that carries VM mode's answer file. |
 | `core/report.py` | The header of the log saved with **Salva registro…**. |
 | `backends/base.py` | Types shared by every backend: request, settings, errors. |
@@ -33,6 +34,7 @@
 | `backends/linux_offline.py` | Offline Debian/Ubuntu engine (v0.2): GPT, unsquashfs, chroot, removable UEFI GRUB. |
 | `backends/windows_offline.py` | Offline Windows engine (v0.3, Windows hosts): diskpart, DISM, unattend.xml, SAN policy, bcdboot. |
 | `backends/unattend.py` | Windows answer files, as pure functions: the one VM mode hands to Setup and the one written into an applied image. |
+| `backends/windows_zones.py` | The IANA time zone names and the Windows time zone each belongs to. Generated from Unicode CLDR by `packaging/update_windows_zones.py`; not edited by hand. |
 
 Backends never touch Qt and the GUI never runs a subprocess: everything crosses
 through `InstallRequest` and the progress callback, so a command-line front end
@@ -52,9 +54,8 @@ These are deliberate; please do not "optimise" them away without a hardware test
 | User-mode networking | Lets the installer fetch updates and language packs without needing privileges for a bridge. |
 | Optional TPM 2.0 | Windows 11 checks for TPM 2.0 and Secure Boot. When `swtpm` is installed the backend starts an emulated TPM in the per-run temporary directory and passes its socket to QEMU through `-tpmdev emulator` and `-device tpm-tis`. Without `swtpm` the command is unchanged and the registry bypass still works. |
 | Optional Secure Boot | The other half of the Windows 11 check. When the user asks for it, the firmware pair comes from `SECURE_BOOT_FIRMWARE_PAIRS` instead and the machine gains `smm=on`, `-global driver=cfi.pflash01,property=secure,value=on` and `-global ICH9-LPC.disable_s3=1`: the firmware keeps the key store in SMRAM, so it is only tamper-proof while the code image stays read-only, and edk2 asks for S3 to be off with an SMM build. Asking for Secure Boot without the firmware installed is an **error, not a fallback** — the ordinary firmware would start, run for half an hour and then fail the very check the user asked to pass. A run with Secure Boot off keeps exactly the command line it had before. |
-
-| Answer-file stick for Windows ISOs | Setup reads `autounattend.xml` from removable drives, so a read-only 1.44 MB FAT12 image built in Python is attached as `usb-storage`. It answers no question; it stops device encryption sealing BitLocker to the emulated TPM, turns hibernation off and sets SAN policy 4. A Windows ISO is recognised by its volume label (`CCCOMA_X64FRE_…`, `ESD-ISO`) or by `sources/` and `bootmgr` in its tree. `PortableOperatingSystem` is deliberately not set (KB 2778881). |
-| Boot files checked afterwards | Boot entries the installer registers live in this run's copy of `OVMF_VARS`, which is thrown away. After a successful run the drive's ESP is mounted (udisks on Linux, an access path on Windows) and, if `EFI\BOOT\BOOTX64.EFI` is missing, the installed loader is copied there. Best effort: it reports, it never fails the run. |
+| Answer-file stick for Windows ISOs | Setup reads `autounattend.xml` from removable drives, so a read-only 1.44 MB FAT12 image built in Python is attached as `usb-storage`. It answers no question; it stops device encryption sealing BitLocker to the emulated TPM, turns hibernation off and sets SAN policy 4. A Windows ISO is recognised by its volume label (`CCCOMA_X64FRE_…`, `ESD-ISO`) or by `sources/` and `bootmgr` in its tree; when it is not recognised, the log says that no answer file was attached and what that means. `PortableOperatingSystem` is deliberately not set (KB 2778881). |
+| Boot files checked afterwards | Boot entries the installer registers live in this run's copy of `OVMF_VARS`, which is thrown away. When QEMU exits cleanly the drive's ESP is mounted (udisks on Linux, an access path on Windows) and, if `EFI\BOOT\BOOTX64.EFI` is missing, the installed loader is copied there. Best effort: it reports, it never fails the run. QEMU exits the same way after a finished installation and after a window closed halfway, so the last line of the run is written from what was found on the drive, and a drive with nothing to boot is reported as an installation that was not completed. |
 
 ## Booting on other PCs
 
@@ -63,12 +64,28 @@ entry - starts `EFI\BOOT\BOOTX64.EFI` from its EFI partition. Every mode relies 
 that path and none writes a boot entry into the firmware of the machine running it:
 
 - **Offline Debian/Ubuntu**: `grub-install --removable`, with `--uefi-secure-boot`
-  when the image carries a signed shim and GRUB; debconf answers
-  (`force_efi_extra_removable`, `update_nvram=false`) keep the installed system's own
-  upgrades the same; shim's `fbx64.efi`, which would register an entry on every PC,
-  is removed; the initramfs is generic (`MODULES=most`, dracut `hostonly="no"`).
+  when the image carries a signed shim and GRUB and its `grub-install` has that
+  option (it is a Debian and Ubuntu addition, so `grub-install --help` is asked
+  first); debconf answers (`force_efi_extra_removable`, `update_nvram=false`) keep
+  the installed system's own upgrades the same; the initramfs is generic
+  (`MODULES=most`, dracut `hostonly="no"`). Then the EFI partition is checked:
+  `BOOTX64.EFI` has to be there and, when it is shim, `grubx64.efi` next to it,
+  because that is where shim looks for it.
 - **Offline Windows**: `bcdboot … /s S: /f UEFI`; with `/s` no entry is created.
-- **VM mode**: whatever the installer did, then the check above.
+- **VM mode**: whatever the installer did, then the check above. A missing
+  `BOOTX64.EFI` is copied from the loader the installer registered: shim with its
+  GRUB (also under openSUSE's names, `shim.efi` and `grub.efi`), a bare GRUB,
+  systemd-boot or the Windows boot manager. What it loads is written first and
+  `BOOTX64.EFI` last, each file complete before it gets its name, and nothing
+  already in `EFI\BOOT` is overwritten.
+
+shim's `fbx64.efi` follows one rule in every mode (`core/esp.py`). Started as
+`BOOTX64.EFI` with `fbx64.efi` beside it, shim runs that instead of GRUB, and it
+registers a boot entry in the firmware of whatever PC the drive is plugged into. So
+it is removed when the drive starts without it (`grubx64.efi` is next to
+`BOOTX64.EFI`, or `BOOTX64.EFI` is not shim), and kept when it is what starts the
+drive: a stock Ubuntu or Fedora installation has shim as `BOOTX64.EFI` and GRUB only
+in `EFI\<vendor>\`, where nothing but `fbx64.efi` knows to look.
 
 ## Disk safety
 

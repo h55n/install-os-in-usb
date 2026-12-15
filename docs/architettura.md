@@ -23,8 +23,9 @@
 | `gui/worker.py` | `QThread` che esegue un backend e riporta i risultati con i segnali. |
 | `core/disks.py` | Rilevazione dei dischi rimovibili (`lsblk` su Linux, `Get-Disk` su Windows) e i controlli che tengono il programma lontano dal disco sbagliato (vedi *Sicurezza dei dischi*). |
 | `core/privileges.py` | Elevazione dei privilegi: `pkexec`/`sudo` su Linux, UAC su Windows; come è stata avviata questa build, per dire come riavviarla da amministratore. |
+| `core/proc.py` | L'unico modo di avviare un programma: su Windows, senza una finestra di console propria. Ogni chiamata a `subprocess` nel pacchetto passa `proc.no_window_flags()`, e un test legge il sorgente e fallisce per ogni chiamata che non lo fa. |
 | `core/unmount.py` | Libera il disco di destinazione prima della scrittura. |
-| `core/esp.py` | Controlla, e ripara, `EFI\BOOT\BOOTX64.EFI` sulla partizione EFI di un disco. |
+| `core/esp.py` | Controlla, e ripara, `EFI\BOOT\BOOTX64.EFI` sulla partizione EFI di un disco, per tutte le modalità: i nomi dei bootloader, la catena di shim e l'unica regola per `fbx64.efi` di shim stanno qui. |
 | `core/fatimage.py` | Costruisce l'immagine FAT12 da 1,44 MB con il file di risposte della modalità VM. |
 | `core/report.py` | L'intestazione del registro salvato con **Salva registro…**. |
 | `backends/base.py` | Tipi comuni a tutti i backend: richiesta, impostazioni, errori. |
@@ -33,6 +34,7 @@
 | `backends/linux_offline.py` | Motore offline Debian/Ubuntu (v0.2): GPT, unsquashfs, chroot, GRUB UEFI rimovibile. |
 | `backends/windows_offline.py` | Motore offline Windows (v0.3, da Windows): diskpart, DISM, unattend.xml, SAN policy, bcdboot. |
 | `backends/unattend.py` | I file di risposte di Windows, come funzioni pure: quello che la modalità VM passa all'installazione e quello scritto in un'immagine applicata. |
+| `backends/windows_zones.py` | I nomi IANA dei fusi orari e il fuso di Windows a cui ciascuno appartiene. Generato da Unicode CLDR con `packaging/update_windows_zones.py`; non si modifica a mano. |
 
 I backend non toccano mai Qt e l'interfaccia non lancia mai un sottoprocesso:
 tutto passa attraverso `InstallRequest` e la funzione di avanzamento, così in
@@ -52,9 +54,8 @@ Sono scelte deliberate: non vanno «ottimizzate» senza una prova su hardware re
 | Rete in modalità utente | Permette all'installatore di scaricare aggiornamenti e pacchetti lingua senza privilegi aggiuntivi per un bridge. |
 | TPM 2.0 opzionale | Windows 11 richiede TPM 2.0 e Secure Boot. Se `swtpm` è installato il backend avvia un TPM emulato nella directory temporanea della singola esecuzione e passa il suo socket a QEMU tramite `-tpmdev emulator` e `-device tpm-tis`. Senza `swtpm` il comando resta invariato e vale ancora la modifica al registro. |
 | Secure Boot opzionale | L'altra metà del controllo di Windows 11. Quando l'utente lo chiede, la coppia di firmware viene presa da `SECURE_BOOT_FIRMWARE_PAIRS` e la macchina riceve `smm=on`, `-global driver=cfi.pflash01,property=secure,value=on` e `-global ICH9-LPC.disable_s3=1`: il firmware tiene l'archivio delle chiavi in SMRAM, quindi è a prova di manomissione solo finché l'immagine del codice resta in sola lettura, ed edk2 chiede di disattivare S3 con una build SMM. Chiedere Secure Boot senza avere il firmware installato è un **errore, non un ripiego**: il firmware normale si avvierebbe, girerebbe per mezz'ora e poi fallirebbe proprio il controllo che l'utente voleva superare. Con Secure Boot disattivato la riga di comando resta identica a prima. |
-
-| Chiavetta con il file di risposte per le ISO di Windows | L'installazione di Windows legge `autounattend.xml` dai dischi rimovibili, quindi viene collegata come `usb-storage` un'immagine FAT12 da 1,44 MB in sola lettura, costruita in Python. Non risponde a nessuna domanda: impedisce che la cifratura automatica leghi BitLocker al TPM emulato, spegne l'ibernazione e imposta la SAN policy 4. Una ISO di Windows si riconosce dall'etichetta del volume (`CCCOMA_X64FRE_…`, `ESD-ISO`) o da `sources/` e `bootmgr` nel suo albero. `PortableOperatingSystem` volutamente non viene impostato (KB 2778881). |
-| File di avvio controllati dopo | Le voci di avvio registrate dall'installatore stanno nella copia di `OVMF_VARS` di questa esecuzione, che viene buttata. Dopo un'esecuzione riuscita la ESP del disco viene montata (udisks su Linux, un percorso di accesso su Windows) e, se manca `EFI\BOOT\BOOTX64.EFI`, ci viene copiato il bootloader installato. È un tentativo: segnala, non fa mai fallire l'esecuzione. |
+| Chiavetta con il file di risposte per le ISO di Windows | L'installazione di Windows legge `autounattend.xml` dai dischi rimovibili, quindi viene collegata come `usb-storage` un'immagine FAT12 da 1,44 MB in sola lettura, costruita in Python. Non risponde a nessuna domanda: impedisce che la cifratura automatica leghi BitLocker al TPM emulato, spegne l'ibernazione e imposta la SAN policy 4. Una ISO di Windows si riconosce dall'etichetta del volume (`CCCOMA_X64FRE_…`, `ESD-ISO`) o da `sources/` e `bootmgr` nel suo albero; quando non viene riconosciuta, il registro dice che nessun file di risposte è stato aggiunto e che cosa comporta. `PortableOperatingSystem` volutamente non viene impostato (KB 2778881). |
+| File di avvio controllati dopo | Le voci di avvio registrate dall'installatore stanno nella copia di `OVMF_VARS` di questa esecuzione, che viene buttata. Quando QEMU termina senza errori la ESP del disco viene montata (udisks su Linux, un percorso di accesso su Windows) e, se manca `EFI\BOOT\BOOTX64.EFI`, ci viene copiato il bootloader installato. È un tentativo: segnala, non fa mai fallire l'esecuzione. QEMU termina allo stesso modo dopo un'installazione finita e dopo una finestra chiusa a metà, quindi l'ultima riga dell'esecuzione viene scritta in base a ciò che si è trovato sul disco, e un disco senza niente da avviare viene segnalato come un'installazione non completata. |
 
 ## Avvio sugli altri PC
 
@@ -64,13 +65,29 @@ contano su quel percorso e nessuna scrive voci di avvio nel firmware del compute
 cui gira:
 
 - **Offline Debian/Ubuntu**: `grub-install --removable`, con `--uefi-secure-boot`
-  quando l'immagine contiene shim e GRUB firmati; le risposte debconf
-  (`force_efi_extra_removable`, `update_nvram=false`) fanno lo stesso negli
-  aggiornamenti del sistema installato; `fbx64.efi` di shim, che registrerebbe una
-  voce su ogni PC, viene rimosso; l'initramfs è generico (`MODULES=most`, dracut
-  `hostonly="no"`).
+  quando l'immagine contiene shim e GRUB firmati e il suo `grub-install` ha
+  quell'opzione (è un'aggiunta di Debian e Ubuntu, quindi prima si chiede a
+  `grub-install --help`); le risposte debconf (`force_efi_extra_removable`,
+  `update_nvram=false`) fanno lo stesso negli aggiornamenti del sistema installato;
+  l'initramfs è generico (`MODULES=most`, dracut `hostonly="no"`). Poi si controlla
+  la partizione EFI: `BOOTX64.EFI` deve esserci e, quando è shim, accanto deve
+  esserci `grubx64.efi`, perché è lì che shim lo cerca.
 - **Offline Windows**: `bcdboot … /s S: /f UEFI`; con `/s` nessuna voce viene creata.
-- **Modalità VM**: quello che ha fatto l'installatore, poi il controllo descritto sopra.
+- **Modalità VM**: quello che ha fatto l'installatore, poi il controllo descritto
+  sopra. Un `BOOTX64.EFI` mancante viene copiato dal bootloader registrato
+  dall'installatore: shim con il suo GRUB (anche con i nomi di openSUSE, `shim.efi` e
+  `grub.efi`), un GRUB da solo, systemd-boot o il boot manager di Windows. Prima si
+  scrive ciò che carica e `BOOTX64.EFI` per ultimo, ogni file completo prima di
+  prendere il suo nome, e niente di ciò che è già in `EFI\BOOT` viene sovrascritto.
+
+`fbx64.efi` di shim segue un'unica regola in tutte le modalità (`core/esp.py`).
+Avviato come `BOOTX64.EFI` con `fbx64.efi` accanto, shim esegue quello invece di
+GRUB, e quello registra una voce di avvio nel firmware di qualunque PC a cui il disco
+viene collegato. Quindi viene rimosso quando il disco si avvia anche senza
+(`grubx64.efi` è accanto a `BOOTX64.EFI`, oppure `BOOTX64.EFI` non è shim), e resta
+quando è ciò che fa partire il disco: un'installazione normale di Ubuntu o Fedora ha
+shim come `BOOTX64.EFI` e GRUB solo in `EFI\<vendor>\`, dove soltanto `fbx64.efi`
+sa di doverlo cercare.
 
 ## Sicurezza dei dischi
 

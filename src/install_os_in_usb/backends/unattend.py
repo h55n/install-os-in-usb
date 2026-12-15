@@ -129,9 +129,30 @@ _RESERVED_ACCOUNTS = {
 _MAX_ACCOUNT_LENGTH = 20
 _MAX_FULL_NAME_LENGTH = 256
 _FIRST_PRINTABLE = 32
+
+# Characters XML 1.0 has no way to represent, not even as an entity reference:
+# the C0 controls except tab/CR/LF, the surrogate halves, and the two
+# non-characters at the end of the Basic Multilingual Plane.  They are worth a
+# rule of their own because ``escape()`` does not touch them - it only replaces
+# ``&``, ``<`` and ``>`` - so one of them in a form field travels all the way
+# into the answer file and makes it unparseable.
+_XML_FORBIDDEN_RE = re.compile(
+    "[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]"
+)
+
 _MAX_COMPUTER_NAME = 15
 # NetBIOS computer names: 1-15 letters, digits and hyphens, not only digits.
 _COMPUTER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,15}$")
+
+
+def xml_unsafe(text: str) -> bool:
+    """True when ``text`` cannot be put in an XML document at all.
+
+    Windows reads the answer file with a strict parser: a single character
+    from this set and the whole file is rejected, which happens at the first
+    boot - long after the drive has been erased and the image applied.
+    """
+    return _XML_FORBIDDEN_RE.search(text) is not None
 
 
 # ----------------------------------------------------------------------
@@ -197,8 +218,15 @@ def validate_windows_settings(settings: UserSettings) -> None:
             "cambia il nome del computer o il nome utente."
         )
     full_name = settings.full_name
-    if any(c in full_name for c in "\r\n") or len(full_name) > _MAX_FULL_NAME_LENGTH:
+    if any(c in full_name for c in "\r\n\t") or len(full_name) > _MAX_FULL_NAME_LENGTH:
         raise BackendError("Nome e cognome non validi: niente ritorni a capo.")
+    if xml_unsafe(full_name):
+        # Word puts a vertical tab (U+000B) in the clipboard for Shift+Enter,
+        # so "paste your name from a document" is the ordinary way to hit this.
+        raise BackendError(
+            "Nome e cognome non validi: contengono un carattere invisibile che "
+            "Windows non riesce a leggere. Riscrivilo a mano invece di incollarlo."
+        )
     if "\n" in settings.password or "\r" in settings.password:
         raise BackendError("La password non può contenere ritorni a capo.")
     if not settings.password:

@@ -197,3 +197,74 @@ def test_choose_ui_language_prefers_the_users_language_when_the_image_has_it():
 def test_choose_ui_language_falls_back_to_the_image_default():
     assert unattend.choose_ui_language("de_DE.UTF-8", ["it-IT"], "it-IT") == "it-IT"
     assert unattend.choose_ui_language("de_DE.UTF-8", ["fr-FR"], "") == "fr-FR"
+
+
+# ----------------------------------------------------------------------
+# Whatever validation accepts has to survive an XML parser
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "character",
+    [
+        "\x00",  # NUL
+        "\x08",  # backspace
+        "\x0b",  # vertical tab - what Word puts in the clipboard for Shift+Enter
+        "\x0c",  # form feed
+        "\x1b",  # escape
+        "\x1f",  # unit separator
+        "￾",  # non-character
+    ],
+)
+def test_a_control_character_in_the_full_name_is_refused(character):
+    """Refused *before* the drive is touched, rather than at the first boot.
+
+    ``escape()`` only replaces ``&``, ``<`` and ``>``, so one of these would
+    otherwise reach <DisplayName> intact and make the whole answer file
+    unparseable - which Windows only discovers once the image is already on
+    the drive.
+    """
+    settings = valid_settings(full_name=f"Mario{character}Rossi")
+    with pytest.raises(BackendError, match="carattere invisibile"):
+        unattend.validate_windows_settings(settings)
+
+
+def test_a_lone_surrogate_in_the_full_name_is_refused():
+    """It would raise UnicodeEncodeError when the file is written, which the
+    backend does not catch - a traceback instead of a message."""
+    with pytest.raises(BackendError, match="carattere invisibile"):
+        unattend.validate_windows_settings(valid_settings(full_name="Mario\ud800"))
+
+
+@pytest.mark.parametrize(
+    "full_name",
+    [
+        "Mario Rossi",
+        "Mario <Rossi> & Figli",
+        'Anne-Marie O\'Brien "AMO"',
+        "Ðorđe Živković",
+        "山田 太郎",
+        "Mario\u00a0Rossi",  # non-breaking space: unusual, but valid XML
+        "",
+    ],
+)
+def test_an_accepted_full_name_always_produces_parseable_xml(full_name):
+    """The property the two halves of this module have to agree on.
+
+    The validator and the generator were tested separately, so a name the
+    validator let through could still produce a file no parser would read.
+    """
+    settings = valid_settings(full_name=full_name)
+    unattend.validate_windows_settings(settings)
+    account = unattend.AccountSettings(
+        username=settings.username,
+        full_name=settings.full_name,
+        password=settings.password,
+        computer_name=unattend.computer_name(settings),
+        language=unattend.windows_language(settings.locale),
+        ui_language=unattend.windows_language(settings.locale),
+        time_zone=unattend.windows_time_zone(settings.timezone),
+    )
+    root = ET.fromstring(unattend.offline_answer_file(account))
+    shown = [element.text or "" for element in root.findall(".//u:DisplayName", NS)]
+    # An empty name falls back to the account name, so there is always exactly
+    # one display name and it is never blank.
+    assert shown == [full_name or settings.username]

@@ -1,13 +1,22 @@
 name: Welcome
 
 # Greets people the first time they open an issue or a pull request.
-# pull_request_target is used so the workflow can comment on pull requests from
-# forks. It never checks out or runs the contributor's code: it only reads the
-# event payload and posts a comment, which is what makes this trigger safe here.
+#
+# This used pull_request_target, so that it could also comment on pull requests
+# from forks.  GitHub blocks that event by default in public repositories as of
+# 2 December 2026, so every run failed at startup and nobody was ever greeted:
+#   https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/
+#
+# pull_request is what GitHub's own guidance suggests reaching for first, and it
+# needs no repository policy.  The trade-off is in the `if:` below: a pull
+# request from a fork gets a read-only token, so the comment cannot be posted.
+# Rather than let that fail in the dark, forks are skipped explicitly.  If
+# someone does open one, the fix is an Actions policy that re-allows
+# pull_request_target for this file alone - see issue #43.
 on:
   issues:
     types: [opened]
-  pull_request_target:
+  pull_request:
     types: [opened]
 
 permissions:
@@ -17,11 +26,16 @@ permissions:
 jobs:
   welcome:
     runs-on: ubuntu-latest
+    # A fork's token cannot post the comment.  Saying so here keeps the run
+    # honestly skipped instead of red, or worse, green and silent.
+    if: >-
+      github.event_name == 'issues' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/github-script@v7
         with:
           script: |
-            const isPr = context.eventName === 'pull_request_target';
+            const isPr = context.eventName === 'pull_request';
             const item = isPr ? context.payload.pull_request : context.payload.issue;
             const login = item.user.login;
             if (item.user.type === 'Bot') return;
@@ -41,9 +55,8 @@ jobs:
               ? [
                   `Thank you for your first pull request, @${login}! 🎉`,
                   '',
-                  'A maintainer will reply within two days. Because this is your first pull request, ' +
-                    'GitHub holds the CI run until a maintainer approves it — that is expected. ' +
-                    'Meanwhile, please check that `ruff check src tests` and `pytest -q` pass locally.',
+                  'A maintainer will reply within two days. Meanwhile, please check that ' +
+                    '`ruff check src tests` and `pytest -q` pass locally — the same two commands CI runs.',
                   '',
                   `Once merged, your contribution is credited in the [README](${base}#contributors) ` +
                     `and in the [changelog](${base}/blob/main/CHANGELOG.md). ` +

@@ -16,8 +16,10 @@ when the removable path is missing, copies the installed loader there:
   ``EFI/Microsoft/Boot/BCD`` wherever it was started from.
 * Linux with Secure Boot: the vendor's ``shimx64.efi`` as ``BOOTX64.EFI``,
   with ``grubx64.efi``, ``mmx64.efi`` and ``grub.cfg`` next to it, the layout
-  Debian's own ``grub-install --removable`` produces.
-* Linux without shim: ``grubx64.efi`` as ``BOOTX64.EFI``.
+  Debian's own ``grub-install --removable`` produces.  openSUSE names the
+  same files ``shim.efi``, ``grub.efi`` and ``MokManager.efi``.
+* Linux without shim: ``grubx64.efi``, ``grub.efi`` or
+  ``systemd-bootx64.efi`` as ``BOOTX64.EFI``.
 
 An existing ``BOOTX64.EFI`` is never touched: it is what the installer chose.
 Everything here is best effort and reports instead of raising - the
@@ -46,9 +48,45 @@ ESP_TYPE_GUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 REMOVABLE_PATH = "EFI/BOOT/BOOTX64.EFI"
 _WINDOWS_LOADER = "efi/microsoft/boot/bootmgfw.efi"
 _SHIM_FALLBACK = "efi/boot/fbx64.efi"
-_NOT_VENDORS = {"boot", "microsoft"}
+# Windows' directory is recognised by its own rule.  Every other directory
+# under EFI/ is a candidate, EFI/BOOT included: an installer can leave its
+# loader there under its own name and never create BOOTX64.EFI.
+_NOT_VENDORS = {"microsoft"}
 # "efi/<vendor>/<file>": two separators.
 _VENDOR_FILE_DEPTH = 2
+# Unified kernel images: a kernel firmware can start, with no boot manager.
+_KERNEL_IMAGES = re.compile(r"^efi/linux/[^/]+\.efi$")
+
+
+@dataclass(frozen=True)
+class _Layout:
+    """A boot loader as an installer leaves it in ``EFI/<vendor>/``.
+
+    ``first`` is the file firmware has to start, so it is the one copied to
+    ``BOOTX64.EFI``.  It loads the others from its own directory under their
+    own names, so they are copied next to it unchanged: ``required`` must all
+    be there for the layout to be recognised, ``optional`` come along when
+    they exist.
+    """
+
+    first: str
+    required: tuple[str, ...] = ()
+    optional: tuple[str, ...] = ()
+
+
+# Best first: a signed chain before a bare loader, in any vendor directory.
+_LAYOUTS = (
+    # shim, and the GRUB it verifies and starts: Debian, Ubuntu, Fedora.
+    _Layout("shimx64.efi", ("grubx64.efi",), ("mmx64.efi", "grub.cfg")),
+    # openSUSE builds shim to look for the same files without "x64".
+    _Layout("shim.efi", ("grub.efi",), ("MokManager.efi", "grub.cfg")),
+    # No shim: the loader is started directly.
+    _Layout("grubx64.efi", optional=("grub.cfg",)),
+    _Layout("grub.efi", optional=("grub.cfg",)),
+    # systemd-boot reads loader/ from the root of the partition it was
+    # started from; "bootctl install" makes this same copy.
+    _Layout("systemd-bootx64.efi"),
+)
 
 _TIMEOUT_S = 30
 
@@ -96,25 +134,31 @@ def plan_fallback(files: dict[str, str]) -> FallbackPlan:
     )
 
     def present(vendor: str, name: str) -> str | None:
-        return files.get(f"efi/{vendor}/{name}")
+        return files.get(f"efi/{vendor}/{name.lower()}")
 
-    for vendor in vendors:
-        shim, grub = present(vendor, "shimx64.efi"), present(vendor, "grubx64.efi")
-        if shim and grub:
-            copies = [(shim, REMOVABLE_PATH), (grub, "EFI/BOOT/grubx64.efi")]
-            for name in ("mmx64.efi", "grub.cfg"):
-                extra = present(vendor, name)
-                if extra:
-                    copies.append((extra, f"EFI/BOOT/{name}"))
-            return FallbackPlan("repair", tuple(copies), shim, notes)
-    for vendor in vendors:
-        grub = present(vendor, "grubx64.efi")
-        if grub:
-            copies = [(grub, REMOVABLE_PATH)]
-            config = present(vendor, "grub.cfg")
-            if config:
-                copies.append((config, "EFI/BOOT/grub.cfg"))
-            return FallbackPlan("repair", tuple(copies), grub, notes)
+    for layout in _LAYOUTS:
+        for vendor in vendors:
+            first = present(vendor, layout.first)
+            needed = [present(vendor, name) for name in layout.required]
+            if not first or not all(needed):
+                continue
+            copies = [(first, REMOVABLE_PATH)]
+            for name in (*layout.required, *layout.optional):
+                source = present(vendor, name)
+                destination = f"EFI/BOOT/{name}"
+                # A loader found in EFI/BOOT itself already has its
+                # companions where they belong.
+                if source and source.lower() != destination.lower():
+                    copies.append((source, destination))
+            return FallbackPlan("repair", tuple(copies), first, notes)
+    kernels = sorted(files[path] for path in files if _KERNEL_IMAGES.match(path))
+    if kernels:
+        notes = (
+            *notes,
+            f"Nota: sulla partizione EFI c'è un kernel avviabile ({kernels[0]}) ma nessun "
+            "boot manager: il disco si avvia solo dove il firmware ha una voce che punta "
+            "a quel file.",
+        )
     return FallbackPlan("missing", notes=notes)
 
 
@@ -170,13 +214,25 @@ def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def linux_esp_partition(device: str) -> str | None:
-    """The partition of ``device`` whose GPT type is the ESP."""
+    """The partition of ``device`` whose GPT type is the ESP, or ``None``.
+
+    Raises :class:`BackendError` when ``lsblk`` itself fails.
+    """
     _run(["udevadm", "settle"])
     result = _run(["lsblk", "-J", "-o", "PATH,PARTTYPE,TYPE,MOUNTPOINT", device])
+    # "lsblk could not answer" is not "the drive has no ESP": the PATH column
+    # alone needs util-linux 2.33, and an empty answer would otherwise read as
+    # a drive without an EFI partition.
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise BackendError(
+            f"lsblk non è riuscito a leggere {device} (codice {result.returncode})"
+            + (f": {detail}" if detail else "")
+        )
     try:
         nodes = json.loads(result.stdout or "{}").get("blockdevices", [])
-    except json.JSONDecodeError:
-        return None
+    except json.JSONDecodeError as exc:
+        raise BackendError(f"risposta di lsblk non leggibile per {device}") from exc
     stack = list(nodes)
     while stack:
         node = stack.pop(0)

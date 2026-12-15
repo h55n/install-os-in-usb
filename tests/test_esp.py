@@ -50,6 +50,49 @@ def test_an_unsigned_linux_gets_grub_itself():
     assert plan.copies == (("EFI/arch/grubx64.efi", "EFI/BOOT/BOOTX64.EFI"),)
 
 
+def test_opensuse_names_are_recognised():
+    # openSUSE builds shim to look for "grub.efi" and "MokManager.efi": the
+    # companions keep those names, or shim would not find them.
+    plan = esp.plan_fallback(files(
+        "EFI/opensuse/shim.efi", "EFI/opensuse/grub.efi",
+        "EFI/opensuse/MokManager.efi", "EFI/opensuse/grub.cfg", "EFI/opensuse/boot.csv",
+    ))
+    assert plan.status == "repair"
+    assert dict(plan.copies) == {
+        "EFI/opensuse/shim.efi": "EFI/BOOT/BOOTX64.EFI",
+        "EFI/opensuse/grub.efi": "EFI/BOOT/grub.efi",
+        "EFI/opensuse/MokManager.efi": "EFI/BOOT/MokManager.efi",
+        "EFI/opensuse/grub.cfg": "EFI/BOOT/grub.cfg",
+    }
+
+
+def test_a_signed_chain_wins_over_a_bare_loader_in_another_directory():
+    plan = esp.plan_fallback(files(
+        "EFI/arch/grubx64.efi", "EFI/ubuntu/shimx64.efi", "EFI/ubuntu/grubx64.efi",
+    ))
+    assert plan.source == "EFI/ubuntu/shimx64.efi"
+
+
+def test_systemd_boot_is_copied_as_bootctl_would():
+    plan = esp.plan_fallback(files(
+        "EFI/systemd/systemd-bootx64.efi", "loader/loader.conf", "EFI/Linux/arch.efi",
+    ))
+    assert plan.copies == (("EFI/systemd/systemd-bootx64.efi", "EFI/BOOT/BOOTX64.EFI"),)
+
+
+def test_a_loader_left_in_efi_boot_under_its_own_name_is_used():
+    plan = esp.plan_fallback(files("EFI/BOOT/grubx64.efi", "EFI/BOOT/grub.cfg"))
+    assert plan.status == "repair"
+    # grub.cfg is already where the copied loader will look for it.
+    assert plan.copies == (("EFI/BOOT/grubx64.efi", "EFI/BOOT/BOOTX64.EFI"),)
+
+
+def test_a_kernel_without_a_boot_manager_is_named_not_called_unrecognised():
+    plan = esp.plan_fallback(files("EFI/Linux/arch-linux.efi"))
+    assert plan.status == "missing"
+    assert any("EFI/Linux/arch-linux.efi" in note for note in plan.notes)
+
+
 def test_nothing_usable_is_reported_as_missing():
     assert esp.plan_fallback(files("EFI/tools/shell.efi", "startup.nsh")).status == "missing"
     assert esp.plan_fallback({}).status == "missing"
@@ -157,6 +200,30 @@ def test_linux_esp_partition_is_none_without_an_esp(monkeypatch):
     tree = {"blockdevices": [{"path": "/dev/sdz", "type": "disk"}]}
     fake_run(monkeypatch, {"lsblk -J": subprocess.CompletedProcess([], 0, json.dumps(tree), "")})
     assert esp.linux_esp_partition("/dev/sdz") is None
+
+
+def test_a_failing_lsblk_is_an_error_not_a_missing_esp(monkeypatch):
+    fake_run(monkeypatch, {
+        "lsblk -J": subprocess.CompletedProcess([], 32, "", "lsblk: unknown column: PATH"),
+    })
+    with pytest.raises(esp.BackendError, match="unknown column: PATH"):
+        esp.linux_esp_partition("/dev/sdz")
+
+
+def test_unreadable_lsblk_output_is_an_error(monkeypatch):
+    fake_run(monkeypatch, {"lsblk -J": subprocess.CompletedProcess([], 0, "not json", "")})
+    with pytest.raises(esp.BackendError, match="lsblk"):
+        esp.linux_esp_partition("/dev/sdz")
+
+
+def test_the_user_is_told_lsblk_failed_rather_than_that_there_is_no_esp(monkeypatch):
+    monkeypatch.setattr(esp.platform, "system", lambda: "Linux")
+    fake_run(monkeypatch, {
+        "lsblk -J": subprocess.CompletedProcess([], 32, "", "lsblk: unknown column: PATH"),
+    })
+    message = esp.ensure_fallback_loader("/dev/sdz")[0]
+    assert "nessuna partizione EFI" not in message
+    assert "lsblk" in message and "unknown column: PATH" in message
 
 
 @pytest.mark.parametrize(

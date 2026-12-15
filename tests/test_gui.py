@@ -54,7 +54,10 @@ def test_the_window_says_it_is_a_beta_before_anything_else(window):
     text = window.beta_banner.text()
     assert "BETA" in text
     assert gui_app.__version__ in text
-    assert "hardware reale" in text
+    # What the banner has to convey, rather than the words it uses to do it:
+    # that data can be lost, and to keep a backup.  Pinning a phrase made this
+    # test fail when the warning was updated to say something truer.
+    assert "perdere" in text and "copia di sicurezza" in text
     assert window.beta_banner.isVisibleTo(window) is True
     assert "BETA" in window.windowTitle()
 

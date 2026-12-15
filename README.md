@@ -13,11 +13,14 @@ starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical in
 
 > ## ⚠ BETA — v0.4.1, under development and testing
 >
-> **This program erases the drive you point it at, and it has not yet been run on
-> real hardware by anyone.** Use it only with drives and data you can afford to
-> lose, and keep a backup. Every run is a test; if something goes wrong, please
-> [tell us about it](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1)
-> — that is exactly what this stage is for.
+> **This program erases the drive you point it at.** Use it only with drives and
+> data you can afford to lose, and keep a backup.
+>
+> On 2026-12-15 virtual machine mode finished its **first installation on real
+> hardware** (Ubuntu 24.04). Nobody has yet **booted** a drive this program made on
+> a PC, though, and the offline modes have never run outside this repository. Every
+> run is a test; if something goes wrong, please
+> [tell us about it](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — that is exactly what this stage is for.
 >
 > What works today: **VM mode** (any ISO, with optional emulated TPM 2.0 and Secure
 > Boot for Windows 11), **offline Debian/Ubuntu mode** from a Linux host and
@@ -25,16 +28,19 @@ starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical in
 
 ## Download
 
-From v0.4 on, every [release](https://github.com/hackinglabs-stack/install-os-in-usb/releases)
-carries ready-made packages, so neither Python nor pip is needed. `<ver>` stands for the
-release version, for example `0.4.0`:
+Every release carries ready-made packages, so neither Python nor pip is needed.
+
+### [⬇ Download the latest version](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest)
+
+Pick the file for your system on that page. `<ver>` in the names below is the
+release version, for example `0.4.1`:
 
 | Package | For | File |
 |---|---|---|
-| Windows installer | Windows 10/11, 64-bit | `install-os-in-usb-<ver>-setup.exe` |
-| Windows portable | Windows 10/11, 64-bit, nothing to install | `install-os-in-usb-<ver>-windows-x64.zip` |
-| AppImage | 64-bit (x86_64) Linux with glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 or newer | `install-os-in-usb-<ver>-x86_64.AppImage` |
-| Debian package | Debian 13, Ubuntu 24.10 or newer. **Not Ubuntu 24.04 LTS** — it has no PySide6 packages, so use the AppImage there | `install-os-in-usb_<ver>_all.deb` |
+| Windows installer | Windows 10/11, 64-bit | [`install-os-in-usb-<ver>-setup.exe`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
+| Windows portable | Windows 10/11, 64-bit, nothing to install | [`install-os-in-usb-<ver>-windows-x64.zip`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
+| AppImage | 64-bit (x86_64) Linux with glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 or newer | [`install-os-in-usb-<ver>-x86_64.AppImage`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
+| Debian package | Debian 13, Ubuntu 24.10 or newer. **Not Ubuntu 24.04 LTS** — it has no PySide6 packages, so use the AppImage there | [`install-os-in-usb_<ver>_all.deb`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
 
 The packages contain the program, not the system tools it drives: QEMU, the UEFI
 firmware and the partitioning tools come from your system, as listed under

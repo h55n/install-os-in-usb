@@ -87,8 +87,9 @@ class MainWindow(QMainWindow):
         """
         banner = QLabel(
             f"\u26a0  VERSIONE BETA {__version__} — software in sviluppo e in prova.\n"
-            "Non è ancora stato provato su hardware reale: usa solo dischi e dati "
-            "che puoi permetterti di perdere, e tieni una copia di sicurezza."
+            "Nessuno ha ancora avviato su un PC una chiavetta prodotta da questo "
+            "programma: usa solo dischi e dati che puoi permetterti di perdere, e "
+            "tieni una copia di sicurezza."
         )
         banner.setWordWrap(True)
         banner.setAlignment(Qt.AlignmentFlag.AlignCenter)

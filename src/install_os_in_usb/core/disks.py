@@ -26,6 +26,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from install_os_in_usb.backends.base import BackendError, DiskIdentity, InstallMode
+from install_os_in_usb.core import proc
 
 GB = 1_000_000_000
 
@@ -132,6 +133,7 @@ def _lsblk_tree() -> list[dict]:
             out = subprocess.run(
                 ["lsblk", "-J", "-b", "-o", columns + extra],
                 capture_output=True, text=True, check=True, timeout=_TIMEOUT_S,
+                creationflags=proc.no_window_flags(),
             ).stdout
             return json.loads(out).get("blockdevices", [])
         except subprocess.CalledProcessError:
@@ -200,6 +202,7 @@ def _linux_disks_by_findmnt(path: str) -> set[str]:
         source = subprocess.run(
             ["findmnt", "-n", "-o", "SOURCE", "--target", path],
             capture_output=True, text=True, check=False, timeout=_TIMEOUT_S,
+            creationflags=proc.no_window_flags(),
         ).stdout.strip()
         source = source.split("[", 1)[0]  # btrfs adds "[/@subvolume]"
         if not source.startswith("/dev/"):
@@ -207,6 +210,7 @@ def _linux_disks_by_findmnt(path: str) -> set[str]:
         out = subprocess.run(
             ["lsblk", "-n", "-l", "-s", "-o", "PATH,TYPE", source],
             capture_output=True, text=True, check=False, timeout=_TIMEOUT_S,
+            creationflags=proc.no_window_flags(),
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return set()
@@ -231,6 +235,7 @@ def _windows_disks() -> list[Disk]:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command", cmd],
             capture_output=True, text=True, check=True, timeout=_TIMEOUT_S,
+            creationflags=proc.no_window_flags(),
         ).stdout.strip()
         data = json.loads(out) if out else []
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
@@ -268,6 +273,7 @@ def _windows_disks_holding(path: str) -> set[str]:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command", script],
             capture_output=True, text=True, check=False, timeout=_TIMEOUT_S,
+            creationflags=proc.no_window_flags(),
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return set()

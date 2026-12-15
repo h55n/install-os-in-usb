@@ -48,7 +48,7 @@ from install_os_in_usb.backends.base import (
     ProgressCallback,
     Requirement,
 )
-from install_os_in_usb.core import disks, esp, fatimage, privileges, unmount
+from install_os_in_usb.core import disks, esp, fatimage, privileges, proc, unmount
 
 # Firmware images, in the order they should be tried, as (code, vars) PAIRS.
 # The two files must come from the same set: a 4 MiB code image needs a 4 MiB
@@ -622,6 +622,11 @@ class VmBackend:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                # Only the console window is suppressed: the display is a
+                # window of QEMU's own and opens as before.  Through the
+                # unelevated RunAs wrapper it hides PowerShell, not QEMU's
+                # console (see core/proc.py).
+                creationflags=proc.no_window_flags(),
             )
         except OSError as exc:
             raise BackendError(f"Impossibile avviare QEMU: {exc}") from exc
@@ -673,6 +678,7 @@ class VmBackend:
                 command,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                creationflags=proc.no_window_flags(),
             )
         except OSError as exc:
             progress(None, f"TPM 2.0 non avviato: {exc}")

@@ -39,7 +39,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from install_os_in_usb.backends.base import BackendError
-from install_os_in_usb.core import unmount
+from install_os_in_usb.core import proc, unmount
 
 ESP_TYPE_GUID = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
 
@@ -160,7 +160,12 @@ def repair_fallback(root: str) -> list[str]:
 # ----------------------------------------------------------------------
 def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        command, capture_output=True, text=True, timeout=_TIMEOUT_S, check=False
+        command,
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT_S,
+        check=False,
+        creationflags=proc.no_window_flags(),
     )
 
 

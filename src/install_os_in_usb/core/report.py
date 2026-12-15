@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from install_os_in_usb.backends.base import Requirement
+from install_os_in_usb.core import proc
 
 _TIMEOUT_S = 10
 
@@ -41,6 +42,7 @@ def qemu_version(qemu: str | None) -> str:
             text=True,
             timeout=_TIMEOUT_S,
             check=False,
+            creationflags=proc.no_window_flags(),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return f"non leggibile ({exc})"

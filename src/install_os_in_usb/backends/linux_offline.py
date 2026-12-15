@@ -57,7 +57,7 @@ from install_os_in_usb.backends.base import (
     Requirement,
     UserSettings,
 )
-from install_os_in_usb.core import disks, privileges, unmount
+from install_os_in_usb.core import disks, privileges, proc, unmount
 
 # The ISO9660 logical sector size.  Every extent address is in these units.
 SECTOR_SIZE = 2048
@@ -637,6 +637,7 @@ def blkid_uuid(device: str) -> str:
         capture_output=True,
         text=True,
         check=False,
+        creationflags=proc.no_window_flags(),
     )
     uuid = result.stdout.strip()
     if result.returncode != 0 or not uuid:
@@ -848,6 +849,7 @@ class LinuxOfflineBackend:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                creationflags=proc.no_window_flags(),
             )
         except OSError as exc:
             raise BackendError(f"Impossibile eseguire {argv[0]}: {exc}") from exc
@@ -893,6 +895,7 @@ class LinuxOfflineBackend:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                creationflags=proc.no_window_flags(),
             )
         except OSError as exc:
             raise BackendError(f"Impossibile eseguire unsquashfs: {exc}") from exc
@@ -944,7 +947,13 @@ class LinuxOfflineBackend:
     def _unmount(self, target: str) -> bool:
         """Unmount ``target`` cleanly; never report a lazy unmount as success."""
         try:
-            result = subprocess.run(["umount", target], capture_output=True, text=True, check=False)
+            result = subprocess.run(
+                ["umount", target],
+                capture_output=True,
+                text=True,
+                check=False,
+                creationflags=proc.no_window_flags(),
+            )
         except OSError:
             return False
         return result.returncode == 0 and not os.path.ismount(target)
@@ -952,7 +961,13 @@ class LinuxOfflineBackend:
     def _sync(self) -> None:
         """Flush buffered writes to the USB drive before unmounting or restoring it."""
         with contextlib.suppress(OSError):
-            subprocess.run(["sync"], capture_output=True, text=True, check=False)
+            subprocess.run(
+                ["sync"],
+                capture_output=True,
+                text=True,
+                check=False,
+                creationflags=proc.no_window_flags(),
+            )
 
     def _write_file(self, path: str, content: str) -> None:
         try:

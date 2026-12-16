@@ -170,9 +170,24 @@ From v0.4 the program ships as packages, so users need neither Python nor pip:
 | Windows installer | `install-os-in-usb-<ver>-setup.exe` |
 | Windows portable | `install-os-in-usb-<ver>-windows-x64.zip` |
 | AppImage | `install-os-in-usb-<ver>-x86_64.AppImage` |
-| Debian package | `install-os-in-usb_<ver>_all.deb` |
+| Debian package | `install-os-in-usb_<ver>_amd64.deb` |
+| Fedora package | `install-os-in-usb-<ver>-1.noarch.rpm` |
+| Arch Linux package | `install-os-in-usb-<ver>-1-any.pkg.tar.zst` |
 
-`<ver>` is `[project].version` in `pyproject.toml`, the same as `__version__`.
+`<ver>` is `[project].version` in `pyproject.toml`, the same as `__version__`; the
+`.deb` and the `.rpm` spell a pre-release with a tilde (`0.5.0~rc1`), which both
+dpkg and rpm sort before the final version.
+
+**Which package carries Qt.** The Debian package bundles PySide6 (the AppImage's
+pinned wheels, pruned to what the program loads) in `/usr/lib/install-os-in-usb`,
+because Debian 12 and Ubuntu 24.04 LTS have no PySide6 and Debian 13 has it only
+for its own Python; its `Depends` are the system libraries that Qt links to, so apt
+fetches them. Fedora and Arch Linux package PySide6 themselves, so their packages
+depend on it and are architecture-independent; their modules live in
+`/usr/share/install-os-in-usb`, outside the version-numbered site-packages, so a
+new Python in the distribution does not strand them.
+`packaging/linux/native/build_native.py` builds both, reusing the shared steps of
+`packaging/linux/deb/build_deb.py`.
 
 **Resources.** `install_os_in_usb/resources/` is a Python package that holds the
 icon: `icon.svg` is the source, and `icon-256.png` and the multi-size `icon.ico`

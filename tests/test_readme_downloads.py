@@ -23,7 +23,9 @@ FILES = (
     f"install-os-in-usb-{__version__}-setup.exe",
     f"install-os-in-usb-{__version__}-windows-x64.zip",
     f"install-os-in-usb-{__version__}-x86_64.AppImage",
-    f"install-os-in-usb_{__version__}_all.deb",
+    f"install-os-in-usb_{__version__}_amd64.deb",
+    f"install-os-in-usb-{__version__}-1.noarch.rpm",
+    f"install-os-in-usb-{__version__}-1-any.pkg.tar.zst",
 )
 
 

@@ -1,0 +1,13 @@
+#!/usr/bin/python3
+# Command installed by the Fedora and Arch Linux packages as
+# /usr/bin/install-os-in-usb. The program's modules live in
+# /usr/share/install-os-in-usb, outside the version-numbered site-packages, so
+# one package works whatever minor version of Python the system has; PySide6
+# is the distribution's own (python3-pyside6 on Fedora, pyside6 on Arch).
+import sys
+
+sys.path.insert(0, "/usr/share/install-os-in-usb")
+
+from install_os_in_usb.__main__ import main  # noqa: E402
+
+sys.exit(main())

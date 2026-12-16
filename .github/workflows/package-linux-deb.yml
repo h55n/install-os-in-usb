@@ -1,6 +1,6 @@
 name: Linux .deb package
 
-# Builds install-os-in-usb_<version>_all.deb, checks it with lintian and its
+# Builds install-os-in-usb_<version>_amd64.deb, with PySide6 inside, checks it with lintian and its
 # AppStream metadata with appstreamcli, installs it on every distribution it
 # targets and runs the installed program there.
 # The unit tests run from the source tree, so they cannot see a module, a
@@ -14,6 +14,8 @@ on:
       - "src/**"
       - "pyproject.toml"
       - "packaging/linux/deb/**"
+      # The PySide6 wheels the package bundles are pinned with the AppImage's.
+      - "packaging/linux/appimage/requirements.txt"
       # The desktop entry and the AppStream metadata, shared with the
       # AppImage.
       - "packaging/linux/*"
@@ -151,7 +153,7 @@ jobs:
       # are not fetched, a network hiccup must not fail the package.
       - name: Validate the AppStream metadata
         run: |
-          dpkg-deb -x dist/install-os-in-usb_*_all.deb root
+          dpkg-deb -x dist/install-os-in-usb_*_amd64.deb root
           appstreamcli validate-tree --no-net root
 
   install:
@@ -161,9 +163,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The releases the package targets. Ubuntu 24.04 is not one of them:
-        # it has no PySide6 packages, so the dependencies cannot be met there.
-        image: ["debian:trixie", "ubuntu:26.04"]
+        # The releases the package targets. PySide6 is inside the package, so
+        # Debian 12 and Ubuntu 24.04 LTS, which have none of their own, are
+        # targets too; Ubuntu 22.04 is not, its Python is 3.10.
+        image: ["debian:bookworm", "debian:trixie", "ubuntu:24.04", "ubuntu:26.04"]
     container: ${{ matrix.image }}
     env:
       DEBIAN_FRONTEND: noninteractive
@@ -181,7 +184,7 @@ jobs:
       - name: Install the package
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ./dist/install-os-in-usb_*_all.deb
+          apt-get install -y --no-install-recommends ./dist/install-os-in-usb_*_amd64.deb
           dpkg -L install-os-in-usb > installed-files.txt
 
       # First, before the program runs: as root it would write the caches
@@ -237,6 +240,24 @@ jobs:
           qemu-system-x86_64 -display help | tee displays.txt
           grep -qx gtk displays.txt
 
+      # The bundled Qt links to system libraries it does not carry; Depends
+      # must bring every one of them, on every target. ldd lists what the
+      # dynamic loader cannot find, which is exactly a missing Depends.
+      - name: Check the bundled Qt finds every library it links to
+        run: |
+          missing=""
+          while IFS= read -r library; do
+            unresolved=$(ldd "$library" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
+            if [ -n "$unresolved" ]; then
+              missing="$missing ${library#/usr/lib/install-os-in-usb/}: $unresolved;"
+            fi
+          done < <(find /usr/lib/install-os-in-usb -name '*.so*' -type f)
+          if [ -n "$missing" ]; then
+            echo "::error::libraries not found:$missing"
+            exit 1
+          fi
+          echo "every bundled library resolves"
+
       - name: Check the version
         run: |
           output=$(install-os-in-usb --version)
@@ -262,9 +283,11 @@ jobs:
               left="$left $path"
             fi
           done < installed-files.txt
-          if [ -e /usr/lib/python3/dist-packages/install_os_in_usb ]; then
-            left="$left $(find /usr/lib/python3/dist-packages/install_os_in_usb | tr '\n' ' ')"
-          fi
+          for dir in /usr/lib/python3/dist-packages/install_os_in_usb /usr/lib/install-os-in-usb; do
+            if [ -e "$dir" ]; then
+              left="$left $(find "$dir" | tr '\n' ' ')"
+            fi
+          done
           if [ -n "$left" ]; then
             echo "::error::left behind after purge:$left"
             exit 1

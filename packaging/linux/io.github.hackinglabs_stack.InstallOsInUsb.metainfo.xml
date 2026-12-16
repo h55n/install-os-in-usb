@@ -59,6 +59,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.4.3" date="2026-12-16" type="development">
+      <description>
+        <p>The Debian package installs on Debian 12 and Ubuntu 24.04 LTS too, with PySide6 inside, and there are packages for Fedora and Arch Linux.</p>
+      </description>
+    </release>
     <release version="0.4.2" date="2026-12-16" type="development">
       <description>
         <p>Review follow-ups: the whole Secure Boot chain checked, the chosen language generated in offline Debian/Ubuntu installs, 598 time zones, and the licences of every bundled component shipped in the packages.</p>

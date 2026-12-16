@@ -1,17 +1,17 @@
 name: Release packages
 
-# A published release gets the three packages attached to it. This is the
+# A published release gets the packages attached to it. This is the
 # only workflow that starts on a release, and the only file in which a job
 # may write to the repository.
 #
-# It builds nothing itself. It calls the three package workflows, the ones
+# It builds nothing itself. It calls the package workflows, the ones
 # every pull request runs, so what is attached was built and tested exactly
 # as on a pull request, from the tagged commit; each of them checks the tag
 # against the package version before it builds. The attaching used to be a
 # job at the end of each of those workflows: the same steps three times, and
 # "contents: write" in three files. A called workflow can never hold more
 # than its caller grants, so the one job that writes lives here and the
-# three it waits for are called read-only.
+# workflows it waits for are called read-only.
 #
 # Releases GitHub marks as pre-releases are not skipped. This project
 # publishes its betas that way under a final version number (v0.2.0, v0.4.0),
@@ -44,11 +44,17 @@ jobs:
       contents: read
     uses: ./.github/workflows/package-windows.yml
 
+  native:
+    name: Fedora and Arch Linux
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package-linux-native.yml
+
   attach:
     name: Attach the packages to the release
-    needs: [appimage, deb, windows]
+    needs: [appimage, deb, windows, native]
     # A package that fails its build or its tests must not keep the other two
-    # off the release: this runs whatever the three results are, and takes
+    # off the release: this runs whatever the other results are, and takes
     # only the files of the workflows that succeeded as a whole. An artifact
     # alone proves nothing, the .deb is uploaded before lintian and the
     # installations have looked at it.
@@ -74,6 +80,22 @@ jobs:
           name: deb
           path: dist
 
+      # The .rpm and the Arch package come from one workflow, which succeeds
+      # only when both installed and started on their distributions.
+      - name: Fetch the Fedora package
+        if: needs.native.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: rpm
+          path: dist
+
+      - name: Fetch the Arch Linux package
+        if: needs.native.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: arch
+          path: dist
+
       - name: Fetch the Windows installer and the portable zip
         if: needs.windows.result == 'success'
         uses: actions/download-artifact@v4
@@ -91,7 +113,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           if [ ! -d dist ]; then
-            echo "::error::none of the three packages was built and tested, nothing to attach"
+            echo "::error::none of the packages was built and tested, nothing to attach"
             exit 1
           fi
           ls -l dist

@@ -10,8 +10,32 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+## [0.4.3] – 2026-12-16
+
+**Beta.** The program erases the drive you point it at. Use it only with drives and
+data you can afford to lose, and please
+[report what happens](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1).
+
+### Added
+
+- **Packages for Fedora and Arch Linux**: `install-os-in-usb-<ver>-1.noarch.rpm`
+  and `install-os-in-usb-<ver>-1-any.pkg.tar.zst`, attached to every release.
+  `dnf install ./…rpm` and `pacman -U ./…pkg.tar.zst` fetch every dependency from
+  the distribution, PySide6 and QEMU included. Both are built by
+  `packaging/linux/native/build_native.py` and, before a release gets them, installed
+  and started on `fedora:latest` and `archlinux:latest`.
+
 ### Fixed
 
+- **The Debian package installs on Debian 12 and Ubuntu 24.04 LTS.** It depended
+  on the distribution's PySide6 packages, which those releases do not have, so apt
+  refused it there. It now carries PySide6 itself (the AppImage's hash-pinned
+  wheels, pruned to what the program loads: about 28 MB) in
+  `/usr/lib/install-os-in-usb`, and its `Depends` are the system libraries Qt links
+  to, which apt downloads with QEMU and the tools. The file is now
+  `install-os-in-usb_<ver>_amd64.deb`. Installed and started in CI on Debian 12 and
+  13 and Ubuntu 24.04 and 26.04, with a check that every bundled library finds what
+  it links to; and by hand on Ubuntu 24.04.
 - **The download links in the READMEs lead to the files again.** They pointed at
   GitHub's "latest release", which skips pre-releases, and every release of this
   project so far is a beta published as one: the links landed on the list of
@@ -423,7 +447,8 @@ so never point it at a drive whose contents matter.
 Thank you to [@flaviomartil](https://github.com/flaviomartil), the project's first
 external contributor.
 
-[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.3.0...v0.4.0

@@ -16,4 +16,10 @@ if [ -d "$package_dir" ]; then
 	find "$package_dir" -type d -name __pycache__ -prune -exec rm -rf {} +
 fi
 
+# The same for the bundled PySide6 and shiboken6.
+vendor_dir=/usr/lib/install-os-in-usb
+if [ -d "$vendor_dir" ]; then
+	find "$vendor_dir" -type d -name __pycache__ -prune -exec rm -rf {} +
+fi
+
 exit 0

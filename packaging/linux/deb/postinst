@@ -13,4 +13,8 @@ if command -v py3compile >/dev/null 2>&1; then
 	py3compile -p install-os-in-usb
 fi
 
+# The Python files of the bundled PySide6 and shiboken6, which py3compile does
+# not look at: they are outside dist-packages.
+/usr/bin/python3 -m compileall -q /usr/lib/install-os-in-usb >/dev/null 2>&1 || true
+
 exit 0

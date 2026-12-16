@@ -1,9 +1,13 @@
 #!/usr/bin/python3
 # Command installed by the Debian package as /usr/bin/install-os-in-usb. The
-# modules live in /usr/lib/python3/dist-packages, which the system Python
-# already searches.
+# program's modules live in /usr/lib/python3/dist-packages, which the system
+# Python already searches; PySide6 and shiboken6 come with the package, in
+# /usr/lib/install-os-in-usb, which goes first so that a python3-pyside6 the
+# system may also have is never mixed with them.
 import sys
 
-from install_os_in_usb.__main__ import main
+sys.path.insert(0, "/usr/lib/install-os-in-usb")
+
+from install_os_in_usb.__main__ import main  # noqa: E402
 
 sys.exit(main())

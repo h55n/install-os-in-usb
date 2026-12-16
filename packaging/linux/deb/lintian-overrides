@@ -1,0 +1,5 @@
+# The interpreter is named with its path on purpose: dpkg runs maintainer
+# scripts with /usr/local/bin first on PATH, and a Python installed there by
+# hand would byte-compile the bundled PySide6 for itself, not for the
+# /usr/bin/python3 the program runs on.
+install-os-in-usb: command-with-path-in-maintainer-script /usr/bin/python3 (plain script) [postinst:*]

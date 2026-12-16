@@ -1,0 +1,221 @@
+name: Fedora and Arch Linux packages
+
+# Builds install-os-in-usb-<version>-1.noarch.rpm and
+# install-os-in-usb-<version>-1-any.pkg.tar.zst, installs each on its
+# distribution with the distribution's own package manager, which has to fetch
+# every dependency (PySide6 included) by itself, and runs the installed
+# program there. Both are built on Ubuntu with rpmbuild and makepkg: they are
+# architecture-independent and hold files put together by
+# packaging/linux/native/build_native.py, so only the installation needs the
+# real distribution.
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "pyproject.toml"
+      - "packaging/linux/native/**"
+      # The steps every Linux package shares live in the .deb builder.
+      - "packaging/linux/deb/build_deb.py"
+      # The desktop entry and the AppStream metadata.
+      - "packaging/linux/*"
+      # The reader of pyproject.toml and the pinned build backend.
+      - "packaging/*"
+      # Shipped in /usr/share/licenses.
+      - "LICENSE"
+      - "licenses/Unicode-3.0.txt"
+      - ".github/workflows/package-linux-native.yml"
+      - ".github/actions/package-version/**"
+  workflow_dispatch:
+  # A published release gets both packages attached: release-packages.yml
+  # calls this workflow and uploads what it built.
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build the ${{ matrix.format }} package
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - format: rpm
+            tools: rpm
+          - format: arch
+            tools: makepkg fakeroot libarchive-tools zstd
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # On a release this also checks the tag against the version.
+      - name: Read the package version
+        id: version
+        uses: ./.github/actions/package-version
+
+      - name: Install the pinned build backend
+        run: >-
+          python -m pip install --disable-pip-version-check --only-binary :all:
+          --require-hashes -r packaging/build-requirements.txt
+
+      - name: Install ${{ matrix.tools }}
+        env:
+          TOOLS: ${{ matrix.tools }}
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086 # a list of package names
+          sudo apt-get install -y --no-install-recommends $TOOLS
+
+      # The commit date dates the files, so two builds of the same commit
+      # carry the same dates.
+      - name: Build
+        env:
+          FORMAT: ${{ matrix.format }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          python packaging/linux/native/build_native.py "$FORMAT" --output dist
+          ls -l dist
+
+      # release-packages.yml fetches these artifacts by their names.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.format }}
+          path: dist/*
+          if-no-files-found: error
+
+  install:
+    name: Install and run on ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: "fedora:latest"
+            artifact: rpm
+          - image: "archlinux:latest"
+            artifact: arch
+    container: ${{ matrix.image }}
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist
+
+      # A clean container: if the program starts here, the dependencies the
+      # package declares are enough to run it, PySide6 included.
+      - name: Install the package
+        run: |
+          case "$IMAGE" in
+            fedora:*)
+              dnf install -y ./dist/install-os-in-usb-*.noarch.rpm
+              rpm -ql install-os-in-usb > installed-files.txt
+              ;;
+            archlinux:*)
+              pacman -Syu --noconfirm
+              pacman -U --noconfirm ./dist/install-os-in-usb-*.pkg.tar.zst
+              pacman -Qlq install-os-in-usb > installed-files.txt
+              ;;
+          esac
+
+      - name: Check the install script byte-compiled every module
+        run: |
+          python3 - <<'PY'
+          import importlib.util
+          import pathlib
+          import sys
+
+          root = pathlib.Path("/usr/share/install-os-in-usb/install_os_in_usb")
+          sources = sorted(root.rglob("*.py"))
+          missing = [
+              str(source)
+              for source in sources
+              if not pathlib.Path(importlib.util.cache_from_source(str(source))).exists()
+          ]
+          print(f"{len(sources) - len(missing)}/{len(sources)} modules byte-compiled")
+          if not sources or missing:
+              print("::error::not byte-compiled: " + (", ".join(missing) or "no modules"))
+              sys.exit(1)
+          PY
+
+      # Anything a mode needs and does not find fails the job, so a
+      # dependency dropped from the spec or the PKGBUILD is caught. No
+      # container has KVM, and Windows offline mode is not for a Linux host.
+      - name: Check every mode finds what it needs
+        run: |
+          python3 - <<'PY'
+          import shutil
+          import sys
+
+          sys.path.insert(0, "/usr/share/install-os-in-usb")
+          from install_os_in_usb.backends import registry
+          from install_os_in_usb.backends.base import InstallMode
+
+          missing = [
+              f"{mode.value}: {requirement.name} ({requirement.detail})"
+              for mode in (InstallMode.VM, InstallMode.LINUX_OFFLINE)
+              for requirement in registry.missing_requirements(mode)
+              if requirement.name != "Accelerazione hardware"
+          ]
+          if shutil.which("pkexec") is None:
+              missing.append("pkexec")
+          print("\n".join(missing) or "nothing missing")
+          if missing:
+              print("::error::missing after installation: " + "; ".join(missing))
+              sys.exit(1)
+          PY
+          # QEMU's window: without the GTK display the guest's installer is
+          # invisible.
+          qemu-system-x86_64 -display help | tee displays.txt
+          grep -qx gtk displays.txt
+
+      - name: Check the version
+        run: |
+          output=$(install-os-in-usb --version)
+          echo "$output"
+          if [ "$output" != "install-os-in-usb $VERSION" ]; then
+            echo "::error::expected 'install-os-in-usb $VERSION', got '$output'"
+            exit 1
+          fi
+
+      - name: Run the self-test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: install-os-in-usb --self-test
+
+      # The caches written after installation are not in the package's file
+      # list; the removal script has to delete them, or the module directory
+      # survives the removal.
+      - name: Remove and check nothing is left
+        run: |
+          case "$IMAGE" in
+            fedora:*) dnf remove -y install-os-in-usb ;;
+            archlinux:*) pacman -R --noconfirm install-os-in-usb ;;
+          esac
+          left=""
+          while IFS= read -r path; do
+            if [ -e "$path" ] && [ ! -d "$path" ]; then
+              left="$left $path"
+            fi
+          done < installed-files.txt
+          if [ -e /usr/share/install-os-in-usb ]; then
+            left="$left $(find /usr/share/install-os-in-usb | tr '\n' ' ')"
+          fi
+          if [ -n "$left" ]; then
+            echo "::error::left behind after removal:$left"
+            exit 1
+          fi
+          echo "nothing left behind"

@@ -1,0 +1,75 @@
+# Template of the RPM spec, filled in by build_native.py. The files are put
+# together by that script, from the project's wheel, before rpmbuild runs:
+# %install only copies the staged tree, so the package holds exactly what the
+# .deb and the AppImage hold.
+Name:           install-os-in-usb
+Version:        @VERSION@
+Release:        1
+Summary:        Install Windows or Linux on an external USB drive
+License:        GPL-3.0-or-later AND Unicode-3.0
+URL:            @HOMEPAGE@
+Packager:       @MAINTAINER@
+BuildArch:      noarch
+AutoReqProv:    no
+
+# PySide6 6.6 or later, as pyproject.toml says: Fedora's own.
+Requires:       python3 >= 3.11
+Requires:       python3-pyside6 >= 6.6
+# Virtual machine mode: QEMU, its GTK window (without it the guest's
+# installer cannot be seen) and the UEFI firmware.
+Requires:       qemu-system-x86
+Requires:       qemu-ui-gtk
+Requires:       edk2-ovmf
+# Offline Debian/Ubuntu mode: partitioning, file systems, copying the live
+# system, waiting for device nodes (udevadm), mounting.
+Requires:       squashfs-tools
+Requires:       parted
+Requires:       dosfstools
+Requires:       e2fsprogs
+Requires:       util-linux
+Requires:       systemd-udev
+# The graphical password prompt before a disk is written.
+Requires:       polkit
+# Windows 11's TPM 2.0 in virtual machine mode, and the check of the drive's
+# EFI partition afterwards; the program works without them.
+Recommends:     swtpm
+Recommends:     swtpm-tools
+Recommends:     udisks2
+
+%description
+Install OS in USB installs a complete operating system on an external USB
+drive, so the drive can be carried around and started on another PC. It is
+not a tool for writing a bootable installer stick: the result is an
+installed system.
+
+The ISO's own installer can run in a QEMU virtual machine with the drive
+attached, or, for Debian and Ubuntu ISOs, the system can be copied straight
+onto the drive with the user account created for you.
+
+The selected drive is erased completely.
+
+%install
+cp -a %{stage}/. %{buildroot}/
+
+# The program runs as root, which could write bytecode caches next to the
+# modules at every start: they are written once here instead, and removed
+# again before the files are. Only on removal ($1 is 0): on an upgrade the old
+# package's %%preun runs after the new one's %%post, and would delete the
+# caches just written.
+%post
+/usr/bin/python3 -m compileall -q /usr/share/install-os-in-usb >/dev/null 2>&1 || :
+
+%preun
+if [ "$1" -eq 0 ]; then
+  find /usr/share/install-os-in-usb -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || :
+fi
+
+%files
+%attr(0755, root, root) /usr/bin/install-os-in-usb
+/usr/share/install-os-in-usb
+/usr/share/applications/@APP_ID@.desktop
+/usr/share/metainfo/@APP_ID@.metainfo.xml
+/usr/share/icons/hicolor/256x256/apps/@APP_ID@.png
+/usr/share/icons/hicolor/scalable/apps/@APP_ID@.svg
+%license /usr/share/licenses/install-os-in-usb/LICENSE
+%license /usr/share/licenses/install-os-in-usb/Unicode-3.0.txt

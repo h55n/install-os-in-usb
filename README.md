@@ -11,7 +11,7 @@
 Install a complete operating system (Windows or Linux) on an external USB drive
 starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical interface.
 
-> ## ⚠ BETA — v0.4.2, under development and testing
+> ## ⚠ BETA — v0.4.3, under development and testing
 >
 > **This program erases the drive you point it at.** Use it only with drives and
 > data you can afford to lose, and keep a backup.
@@ -31,19 +31,21 @@ starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical in
 
 Every release carries ready-made packages, so neither Python nor pip is needed.
 
-### [⬇ Download version 0.4.2](https://github.com/hackinglabs-stack/install-os-in-usb/releases/tag/v0.4.2)
+### [⬇ Download version 0.4.3](https://github.com/hackinglabs-stack/install-os-in-usb/releases/tag/v0.4.3)
 
 Click the file for your system to download it; the link above is the release page,
 with the notes. All releases so far are betas published as pre-releases, which
 GitHub's "latest release" link skips, so the files are linked here directly.
-`<ver>` in the commands below is the release version, here `0.4.2`:
+`<ver>` in the commands below is the release version, here `0.4.3`:
 
 | Package | For | File |
 |---|---|---|
-| Windows installer | Windows 10/11, 64-bit | [`install-os-in-usb-0.4.2-setup.exe`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb-0.4.2-setup.exe) |
-| Windows portable | Windows 10/11, 64-bit, nothing to install | [`install-os-in-usb-0.4.2-windows-x64.zip`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb-0.4.2-windows-x64.zip) |
-| AppImage | 64-bit (x86_64) Linux with glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 or newer | [`install-os-in-usb-0.4.2-x86_64.AppImage`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb-0.4.2-x86_64.AppImage) |
-| Debian package | Debian 13, Ubuntu 24.10 or newer. **Not Ubuntu 24.04 LTS** — it has no PySide6 packages, so use the AppImage there | [`install-os-in-usb_0.4.2_all.deb`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb_0.4.2_all.deb) |
+| Windows installer | Windows 10/11, 64-bit | [`install-os-in-usb-0.4.3-setup.exe`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.3/install-os-in-usb-0.4.3-setup.exe) |
+| Windows portable | Windows 10/11, 64-bit, nothing to install | [`install-os-in-usb-0.4.3-windows-x64.zip`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.3/install-os-in-usb-0.4.3-windows-x64.zip) |
+| AppImage | 64-bit (x86_64) Linux with glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 or newer | [`install-os-in-usb-0.4.3-x86_64.AppImage`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.3/install-os-in-usb-0.4.3-x86_64.AppImage) |
+| Debian package | Debian 12, Ubuntu 24.04 LTS or newer, 64-bit (PySide6 included) | [`install-os-in-usb_0.4.3_amd64.deb`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.3/install-os-in-usb_0.4.3_amd64.deb) |
+| Fedora package | Fedora (current releases) | [`install-os-in-usb-0.4.3-1.noarch.rpm`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.3/install-os-in-usb-0.4.3-1.noarch.rpm) |
+| Arch Linux package | Arch Linux and derivatives | [`install-os-in-usb-0.4.3-1-any.pkg.tar.zst`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.3/install-os-in-usb-0.4.3-1-any.pkg.tar.zst) |
 
 The packages contain the program, not the system tools it drives: QEMU, the UEFI
 firmware and the partitioning tools come from your system, as listed under
@@ -91,20 +93,40 @@ chmod +x install-os-in-usb-<ver>-x86_64.AppImage
   start it that way only if you downloaded it from the releases page: everything in
   that file runs with root's rights.
 
-**Debian package** (`_all.deb`, Debian 13 and Ubuntu 26.04 or newer)
-
-Ubuntu 24.04 has no PySide6 packages, so the `.deb` cannot install there: use the
-AppImage.
+**Debian package** (`_amd64.deb`, Debian 12, Ubuntu 24.04 LTS or newer)
 
 ```bash
-sudo apt install ./install-os-in-usb_<ver>_all.deb
+sudo apt install ./install-os-in-usb_<ver>_amd64.deb
 ```
 
 - The `./` matters: it tells apt to install the file rather than look the name up
-  in the archive. apt pulls in the dependencies along with it.
+  in the archive. apt downloads and installs every dependency along with it: QEMU,
+  the UEFI firmware, the partitioning tools and the system libraries.
+- PySide6 (Qt) is inside the package, in `/usr/lib/install-os-in-usb`, so it does
+  not matter whether your release has PySide6 packages of its own.
+- Installed with `dpkg -i` instead, nothing is downloaded: finish with
+  `sudo apt -f install`.
 - The program appears in the applications menu as **Install OS in USB** and as the
   `install-os-in-usb` command. Offline Debian/Ubuntu mode needs root:
   `sudo -E install-os-in-usb`.
+
+**Fedora package** (`.noarch.rpm`)
+
+```bash
+sudo dnf install ./install-os-in-usb-<ver>-1.noarch.rpm
+```
+
+dnf downloads every dependency from Fedora's repositories, PySide6 (`python3-pyside6`)
+and QEMU included.
+
+**Arch Linux package** (`.pkg.tar.zst`)
+
+```bash
+sudo pacman -U ./install-os-in-usb-<ver>-1-any.pkg.tar.zst
+```
+
+pacman downloads every dependency from the Arch repositories, PySide6 (`pyside6`)
+and QEMU included. The packages are not signed, so pacman may ask you to confirm.
 
 **For bug reports**, `install-os-in-usb --version` prints the version and
 `install-os-in-usb --self-test` checks that the build works: it loads every module,

@@ -369,7 +369,6 @@ Le issue sono scritte in inglese, ma puoi commentare e chiedere in italiano.
 | Qt / PySide6 | [Traduzioni con Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18): il meccanismo c'è; primi passi: [l'aiuto della riga di comando](https://github.com/hackinglabs-stack/install-os-in-usb/issues/63) · [le finestre di dialogo](https://github.com/hackinglabs-stack/install-os-in-usb/issues/64) |
 | Windows | La modalità offline Windows da Linux: applicare l'immagine con wimlib è facile, scrivere il BCD senza `bcdboot` è la questione aperta |
 | Debian / Ubuntu | [La modalità VM adatta il sistema alla macchina virtuale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55): perché la rete non funzionava su un PC vero, e che cosa farne |
-| Python, una prima patch | [Scrivere la lingua di questo computer come la scrive il modulo](https://github.com/hackinglabs-stack/install-os-in-usb/issues/57), piccola e autonoma |
 
 Ogni pull request riceve una prima risposta entro due giorni e ogni contributo unito
 viene riconosciuto: vedi [Come vengono gestite le pull request](CONTRIBUTING.it.md#come-vengono-gestite-le-pull-request).

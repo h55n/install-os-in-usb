@@ -9,6 +9,7 @@ the workflow, on real Fedora and Arch containers.
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import subprocess
 import zipfile
@@ -58,7 +59,8 @@ def test_the_staged_tree_holds_the_program_and_its_licences(wheel, tmp_path):
     ]
     for relative in expected:
         assert (tree / relative).is_file(), relative
-    assert (tree / "usr/bin/install-os-in-usb").stat().st_mode & 0o777 == 0o755
+    if os.name != "nt":  # Windows has no execute bit to set
+        assert (tree / "usr/bin/install-os-in-usb").stat().st_mode & 0o777 == 0o755
     # No Qt inside: Fedora and Arch have PySide6 of their own.
     assert not list(tree.rglob("PySide6"))
 

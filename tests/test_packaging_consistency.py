@@ -172,6 +172,7 @@ REQUIREMENTS = {
     "AppImage": PACKAGING / "linux" / "appimage" / "requirements.txt",
     "Windows": PACKAGING / "windows" / "requirements.txt",
     "all three": PACKAGING / "build-requirements.txt",
+    "PyPI": PACKAGING / "publish-requirements.txt",
 }
 
 
@@ -291,14 +292,32 @@ def test_a_change_rebuilds_the_packages_it_goes_into(changed, expected):
     assert workflows_for(changed) == expected
 
 
+# Files under packaging/ that go into no package: the PyPI workflow's build
+# tools, and that workflow only runs by hand.
+NOT_PACKAGED = {"packaging/publish-requirements.txt"}
+
+
 def test_every_tracked_packaging_file_rebuilds_something():
     """A new file under packaging/ that no workflow watches would be changed
     without any package being rebuilt."""
     unwatched = [
-        path.relative_to(ROOT).as_posix()
+        relative
         for path in sorted(PACKAGING.rglob("*"))
         if path.is_file()
         and "__pycache__" not in path.parts
-        and not workflows_for(path.relative_to(ROOT).as_posix())
+        and (relative := path.relative_to(ROOT).as_posix()) not in NOT_PACKAGED
+        and not workflows_for(relative)
     ]
     assert unwatched == []
+
+
+def test_the_pypi_wheel_is_built_with_the_pinned_setuptools():
+    """What pip installs from PyPI is built like the three packages."""
+    text = (WORKFLOWS / "publish.yml").read_text(encoding="utf-8")
+    for needed in (
+        "--require-hashes",
+        "-r packaging/build-requirements.txt",
+        "-r packaging/publish-requirements.txt",
+        "python -m build --no-isolation",
+    ):
+        assert needed in text, needed

@@ -238,6 +238,12 @@ same shape:
   attaches the files of those that succeeded with `gh release upload --clobber`.
   That job, in that one file, is the only one with `contents: write`; everything
   else runs with `contents: read`.
+- The PyPI workflow, `publish.yml`, runs by hand only. It builds the sdist and the
+  wheel the way the packages build theirs: with the setuptools pinned in
+  `packaging/build-requirements.txt` and `build` from
+  `packaging/publish-requirements.txt`, both hash-checked, and `--no-isolation`.
+  Before anything is uploaded it checks that the wheel names that setuptools as the
+  backend that built it.
 
 `packaging/project_metadata.py` is the only place the packages read
 `pyproject.toml`: the version, the publisher and the home page come from there. A

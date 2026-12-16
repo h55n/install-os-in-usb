@@ -135,6 +135,56 @@ def test_a_placeholder_without_a_value_stops_the_build():
         build_deb.fill("copyright.in", "Source: @HOMEPAGE@\n", {"VERSION": "1.0"})
 
 
+def fake_qt_wheels(tmp_path: Path) -> list[Path]:
+    """Stand-ins for the PySide6 wheels: the files the build insists on, no Qt.
+
+    Enough to build without downloading 80 MB; whether the real wheels load
+    is for the install test of the package workflow, on real distributions.
+    """
+    wheels = []
+    contents = {
+        "pyside6_essentials-6.12.1-cp310-abi3-manylinux_2_34_x86_64.whl": [
+            *build_deb.REQUIRED_QT_FILES,
+            "PySide6/Qt/plugins/sqldrivers/libqsqlodbc.so",
+            "PySide6/QtWidgets.pyi",
+            "PySide6_Essentials-6.12.1.dist-info/METADATA",
+        ],
+        "shiboken6-6.12.1-cp310-abi3-manylinux_2_34_x86_64.whl": ["shiboken6/__init__.py"],
+    }
+    for name, files in contents.items():
+        wheel = tmp_path / name
+        with zipfile.ZipFile(wheel, "w") as archive:
+            for file in files:
+                archive.writestr(file, "not a real library\n")
+        wheels.append(wheel)
+    return wheels
+
+
+def test_the_bundled_qt_is_unpacked_and_pruned(tmp_path):
+    target = tmp_path / "vendor"
+    build_deb.unpack_qt(fake_qt_wheels(tmp_path), target)
+    for required in build_deb.REQUIRED_QT_FILES:
+        assert (target / required).is_file(), required
+    assert (target / "shiboken6" / "__init__.py").is_file()
+    # Pruned: database drivers, type stubs, wheel metadata.
+    assert not (target / "PySide6" / "Qt" / "plugins" / "sqldrivers").exists()
+    assert not list(target.rglob("*.pyi"))
+    assert not list(target.glob("*.dist-info"))
+
+
+def test_qt_wheels_for_another_platform_are_refused(tmp_path):
+    wheels = fake_qt_wheels(tmp_path)
+    renamed = wheels[0].with_name(wheels[0].name.replace("x86_64", "aarch64"))
+    wheels[0].rename(renamed)
+    with pytest.raises(build_deb.BuildError, match="x86_64"):
+        build_deb.check_qt_wheels([renamed, wheels[1]])
+
+
+def test_qt_wheels_must_be_both_pyside6_and_shiboken6(tmp_path):
+    with pytest.raises(build_deb.BuildError, match="shiboken6"):
+        build_deb.check_qt_wheels(fake_qt_wheels(tmp_path)[:1])
+
+
 @needs_dpkg
 def test_a_release_candidate_builds_a_package_that_upgrades_to_the_final(tmp_path, monkeypatch):
     """The whole build, for a version that is a pre-release.
@@ -161,9 +211,9 @@ def test_a_release_candidate_builds_a_package_that_upgrades_to_the_final(tmp_pat
     write_metainfo(linux, app_id, "0.5.0~rc1")
     monkeypatch.setattr(build_deb, "LINUX", linux)
 
-    deb = build_deb.build(wheel, tmp_path / "out", project)
+    deb = build_deb.build(wheel, tmp_path / "out", project, qt_wheels=fake_qt_wheels(tmp_path))
 
-    assert deb.name == "install-os-in-usb_0.5.0~rc1_all.deb"
+    assert deb.name == "install-os-in-usb_0.5.0~rc1_amd64.deb"
     fields = subprocess.run(
         ["dpkg-deb", "--field", str(deb), "Version", "Maintainer", "Homepage"],
         check=True,
@@ -175,3 +225,12 @@ def test_a_release_candidate_builds_a_package_that_upgrades_to_the_final(tmp_pat
     assert f"Homepage: {project.homepage}\n" in fields
     assert dpkg_says("0.5.0~rc1", "lt", "0.5.0")
     assert dpkg_says("0.5.0~rc1", "gt", "0.4.0")
+    contents = subprocess.run(
+        ["dpkg-deb", "--contents", str(deb)], check=True, capture_output=True, text=True
+    ).stdout
+    assert "./usr/lib/install-os-in-usb/PySide6/QtWidgets.abi3.so" in contents
+    architecture = subprocess.run(
+        ["dpkg-deb", "--field", str(deb), "Architecture"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert architecture.strip() == "amd64"

@@ -1,14 +1,25 @@
-"""Build the Debian package ``install-os-in-usb_<version>_all.deb``.
+"""Build the Debian package ``install-os-in-usb_<version>_amd64.deb``.
 
 Run it on Debian or Ubuntu, with Python 3.11+ and ``dpkg-deb``:
 
-    python3 packaging/linux/deb/build_deb.py [--wheel WHEEL] [--output DIR]
+    python3 packaging/linux/deb/build_deb.py [--wheel WHEEL] [--qt-wheels DIR] [--output DIR]
 
 The package carries the modules from the project's wheel, so exactly the files
 PyPI gets (the code and the icon declared as package data), under
 ``/usr/lib/python3/dist-packages``; a launcher in ``/usr/bin``; the desktop
 entry, AppStream metadata and icons from ``packaging/linux``; and the Debian
-copyright file and changelog.  The version, the maintainer and the homepage
+copyright file and changelog.
+
+It also carries **PySide6**, in ``/usr/lib/install-os-in-usb``: the same
+hash-pinned PySide6-Essentials and shiboken6 wheels as the AppImage
+(``packaging/linux/appimage/requirements.txt``), unpacked and pruned the same
+way.  Ubuntu 24.04 LTS and Debian 12 have no PySide6 packages, and Debian 13
+has them only for its own Python; with Qt inside, one package installs on all
+of them and apt fetches the rest - Python, the system libraries Qt links to,
+QEMU and the tools - from the distribution.  The wheels are x86_64 builds, so
+the package is ``Architecture: amd64``.  They are downloaded with
+``pip download --require-hashes``, or taken from ``--qt-wheels`` for an
+offline build.  The version, the maintainer and the homepage
 come from ``pyproject.toml`` through ``packaging/project_metadata.py``.
 
 Without ``--wheel`` the wheel is built first with ``pip wheel`` and the
@@ -19,9 +30,9 @@ needed: ``dpkg-deb --root-owner-group`` records every file as owned by root,
 and the modes are set here rather than inherited, so the result does not
 depend on the umask or on the file system the checkout lives on.
 
-The dependencies are Debian 13 and Ubuntu 26.04 LTS package names; Ubuntu
-24.04 has no PySide6 packages (see ``control.in``).  ``SOURCE_DATE_EPOCH``, when
-set, dates the changelog entry and every file in the package.
+The dependencies are package names that Debian 12 and 13 and Ubuntu 24.04 and
+later all have (see ``control.in``).  ``SOURCE_DATE_EPOCH``, when set, dates the
+changelog entry and every file in the package.
 
 A pre-release is packaged too, under the version Debian writes for it:
 ``0.5.0rc1`` in ``pyproject.toml`` becomes ``0.5.0~rc1`` in the package and in
@@ -56,6 +67,43 @@ PACKAGE = "install-os-in-usb"
 MODULE = "install_os_in_usb"
 
 SITE_PACKAGES = "usr/lib/python3/dist-packages"
+# Where the bundled PySide6 and shiboken6 live; the launcher puts it first on
+# sys.path, so a python3-pyside6 the system may also have is never mixed in.
+VENDOR = f"usr/lib/{PACKAGE}"
+ARCHITECTURE = "amd64"
+# The same pins as the AppImage: one tested Qt for both Linux packages.
+QT_REQUIREMENTS = ROOT / "packaging" / "linux" / "appimage" / "requirements.txt"
+QT_WHEEL_PREFIXES = ("pyside6_essentials-", "shiboken6-")
+# What the AppImage removes from PySide6 as well: developer tools, material
+# for building bindings, Designer plugins, type stubs.  Plus three plugins
+# whose libraries are not in PySide6-Essentials or would pull GTK in: the PDF
+# image format and the virtual keyboard need PySide6-Addons, and the GTK 3
+# platform theme links GTK, which a desktop without it should not have to
+# install for a program that does not need it.  And Qt Quick, QML, Designer
+# and Help, which the program never imports (it uses QtCore, QtGui and
+# QtWidgets): about 90 MB.  Whatever else needed one of those libraries is
+# removed after them by drop_unsatisfied(), so nothing is left that would fail
+# to load.  Entries are glob patterns.
+QT_PRUNE = (
+    "PySide6/Qt/qml", "PySide6/Qt/lib/libQt6Qml*", "PySide6/Qt/lib/libQt6Quick*",
+    "PySide6/Qt/lib/libQt6Labs*", "PySide6/Qt/lib/libQt6Lottie*",
+    "PySide6/Qt/lib/libQt6Designer*", "PySide6/Qt/lib/libQt6Help*",
+    "PySide6/designer", "PySide6/assistant", "PySide6/linguist", "PySide6/lrelease",
+    "PySide6/lupdate", "PySide6/qmlformat", "PySide6/qmllint", "PySide6/qmlls",
+    "PySide6/include", "PySide6/typesystems", "PySide6/glue", "PySide6/scripts",
+    "PySide6/Qt/libexec", "PySide6/Qt/metatypes", "PySide6/Qt/plugins/designer",
+    "PySide6/Qt/plugins/imageformats/libqpdf.so",
+    "PySide6/Qt/plugins/platforminputcontexts/libqtvirtualkeyboardplugin.so",
+    "PySide6/Qt/plugins/platformthemes/libqgtk3.so",
+    # Database drivers: the program has no database, and four of them link
+    # client libraries (Oracle, Firebird, ODBC, MySQL) no system would have.
+    "PySide6/Qt/plugins/sqldrivers",
+    # JPEG and TIFF: the program shows PNG and SVG only, and these two carry
+    # their own copies of libjpeg and libtiff, which Debian forbids
+    # (lintian: embedded-library).
+    "PySide6/Qt/plugins/imageformats/libqjpeg.so",
+    "PySide6/Qt/plugins/imageformats/libqtiff.so",
+)
 DOC_DIR = f"usr/share/doc/{PACKAGE}"
 ICON_DIR = "usr/share/icons/hicolor"
 
@@ -152,10 +200,140 @@ def build_wheel(work: Path) -> Path:
     return wheels[0]
 
 
+def fetch_qt_wheels(work: Path) -> list[Path]:
+    """Download the pinned PySide6 wheels, checked by pip against their hashes.
+
+    For the x86_64 manylinux platform whatever machine builds the package, so
+    pip never picks another file than the one whose hash is pinned.
+    """
+    into = work / "qt-wheels"
+    subprocess.run(
+        [
+            sys.executable, "-m", "pip", "download", "--disable-pip-version-check",
+            "--no-deps", "--only-binary", ":all:", "--require-hashes",
+            "--platform", "manylinux_2_34_x86_64", "--python-version", "3.11",
+            "--implementation", "cp",
+            "--requirement", str(QT_REQUIREMENTS), "--dest", str(into),
+        ],
+        check=True,
+    )
+    return sorted(into.glob("*.whl"))
+
+
+def check_qt_wheels(wheels: list[Path]) -> None:
+    names = sorted(wheel.name for wheel in wheels)
+    found = [prefix for prefix in QT_WHEEL_PREFIXES if any(n.startswith(prefix) for n in names)]
+    if len(wheels) != len(QT_WHEEL_PREFIXES) or len(found) != len(QT_WHEEL_PREFIXES):
+        raise BuildError(f"expected the PySide6-Essentials and shiboken6 wheels, found {names}")
+    for name in names:
+        if not name.endswith("_x86_64.whl"):
+            raise BuildError(f"{name}: not an x86_64 wheel, the package is {ARCHITECTURE}")
+
+
+def unpack_qt(wheels: list[Path], target: Path) -> None:
+    """Unpack PySide6 and shiboken6 into ``target`` and remove what is not run.
+
+    The ``.dist-info`` folders stay behind, as for the program's own wheel:
+    nothing reads them, and the licences are named in the copyright file.
+    """
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as archive:
+            for info in archive.infolist():
+                path = PurePosixPath(info.filename)
+                if info.is_dir() or path.parts[0].endswith(".dist-info"):
+                    continue
+                if ".." in path.parts or path.is_absolute():
+                    raise BuildError(f"{wheel.name}: unexpected entry {info.filename}")
+                if "__pycache__" in path.parts or path.suffix in {".pyc", ".pyo", ".pyi"}:
+                    continue
+                destination = target.joinpath(*path.parts)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(archive.read(info))
+    for pattern in QT_PRUNE:
+        for path in target.glob(pattern):
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+    drop_unsatisfied(target)
+    strip_libraries(target)
+    for required in REQUIRED_QT_FILES:
+        if not (target / required).is_file():
+            raise BuildError(f"{required} is not in the bundled Qt")
+
+
+# What the program loads, which pruning must never take away.
+REQUIRED_QT_FILES = (
+    "PySide6/__init__.py",
+    "PySide6/QtCore.abi3.so",
+    "PySide6/QtGui.abi3.so",
+    "PySide6/QtWidgets.abi3.so",
+    "PySide6/Qt/plugins/platforms/libqxcb.so",
+    "PySide6/Qt/plugins/platforms/libqwayland.so",
+    "PySide6/Qt/plugins/platforms/libqoffscreen.so",
+)
+# Libraries that come with the bundle rather than from the system.
+_BUNDLED_LIBRARY = re.compile(r"lib(Qt6|pyside6|shiboken6|icu)")
+
+
+def _needed(path: Path) -> list[str] | None:
+    """The NEEDED entries of an ELF file, or None for a file that is not one."""
+    with path.open("rb") as handle:
+        if handle.read(4) != b"\x7fELF":
+            return None
+    if shutil.which("readelf") is None:
+        raise BuildError("readelf not found: install binutils")
+    output = subprocess.run(
+        ["readelf", "-d", str(path)], check=True, capture_output=True, text=True
+    ).stdout
+    return re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", output)
+
+
+def strip_libraries(target: Path) -> None:
+    """Strip debugging symbols from the bundled libraries, as dh_strip would.
+
+    The ICU libraries in the wheel are shipped unstripped, which lintian
+    rejects (unstripped-binary-or-object); the others lose a few kilobytes.
+    """
+    libraries = [path for path in sorted(target.rglob("*.so*")) if _needed(path) is not None]
+    if not libraries:
+        return
+    if shutil.which("strip") is None:
+        raise BuildError("strip not found: install binutils")
+    subprocess.run(
+        ["strip", "--strip-unneeded", "--remove-section=.comment", *map(str, libraries)],
+        check=True,
+    )
+
+
+def drop_unsatisfied(target: Path) -> None:
+    """Remove every library, module or plugin that needs a bundled library that is gone.
+
+    Repeated until nothing changes, since removing one can strand another.
+    Only libraries the bundle itself provides are considered; system ones are
+    the Depends of the package.
+    """
+    while True:
+        present = {path.name for path in target.rglob("*.so*") if path.is_file()}
+        stranded = [
+            path
+            for path in target.rglob("*.so*")
+            if path.is_file()
+            and any(
+                _BUNDLED_LIBRARY.match(name) and name not in present
+                for name in (_needed(path) or [])
+            )
+        ]
+        if not stranded:
+            return
+        for path in stranded:
+            path.unlink()
+
+
 def check_wheel(wheel: Path, version: str) -> None:
     # A wheel left over from another version would otherwise go out under
-    # this version's number; a platform wheel would not belong in an
-    # "Architecture: all" package.
+    # this version's number; the program itself is pure Python, and only
+    # the bundled Qt makes the package amd64.
     expected = f"{MODULE}-{version}-py3-none-any.whl"
     if wheel.name != expected:
         raise BuildError(f"{wheel.name}: expected {expected}")
@@ -219,7 +397,7 @@ def changelog(project, when: datetime.datetime) -> bytes:
     """A one-entry Debian changelog, compressed as lintian expects.
 
     The version carries no Debian revision (the file is named
-    ``install-os-in-usb_<version>_all.deb``), which makes this a native package
+    ``install-os-in-usb_<version>_amd64.deb``), which makes this a native package
     to dpkg and lintian, so the file is ``changelog.gz`` rather than
     ``changelog.Debian.gz``.  gzip at level 9 without a timestamp, as
     dh_compress does.  ``GzipFile`` rather than ``gzip.compress``, whose
@@ -306,7 +484,9 @@ def normalise(stage: Path, epoch: int) -> None:
         os.utime(path, (epoch, epoch))
 
 
-def build(wheel: Path | None, output: Path, project=None) -> Path:
+def build(
+    wheel: Path | None, output: Path, project=None, qt_wheels: list[Path] | None = None
+) -> Path:
     if shutil.which("dpkg-deb") is None:
         raise BuildError("dpkg-deb not found: build the package on Debian or Ubuntu")
     if project is None:
@@ -331,9 +511,13 @@ def build(wheel: Path | None, output: Path, project=None) -> Path:
         if wheel is None:
             wheel = build_wheel(temp_dir)
         check_wheel(wheel, version)
+        if qt_wheels is None:
+            qt_wheels = fetch_qt_wheels(temp_dir)
+        check_qt_wheels(qt_wheels)
 
         stage = temp_dir / "root"
         unpack_modules(wheel, stage / SITE_PACKAGES)
+        unpack_qt(qt_wheels, stage / VENDOR)
         resources = stage / SITE_PACKAGES / MODULE / "resources"
         app_id = read_app_id(resources.parent)
         check_metainfo(LINUX / f"{app_id}.metainfo.xml", package_version)
@@ -362,6 +546,11 @@ def build(wheel: Path | None, output: Path, project=None) -> Path:
         copyright_text = fill("copyright.in", read_text(HERE / "copyright.in"), values)
         write(stage, f"{DOC_DIR}/copyright", copyright_text)
         write(stage, f"{DOC_DIR}/changelog.gz", changelog(project, when))
+        write(
+            stage,
+            f"usr/share/lintian/overrides/{PACKAGE}",
+            read_text(HERE / "lintian-overrides"),
+        )
 
         control = render_control(
             read_text(HERE / "control.in"),
@@ -374,7 +563,7 @@ def build(wheel: Path | None, output: Path, project=None) -> Path:
         normalise(stage, epoch)
 
         output.mkdir(parents=True, exist_ok=True)
-        deb = output / f"{PACKAGE}_{package_version}_all.deb"
+        deb = output / f"{PACKAGE}_{package_version}_{ARCHITECTURE}.deb"
         # xz rather than the zstd Ubuntu's dpkg-deb picks by default, which
         # older Debian tools cannot read.
         subprocess.run(
@@ -385,8 +574,13 @@ def build(wheel: Path | None, output: Path, project=None) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build install-os-in-usb_<version>_all.deb.")
+    parser = argparse.ArgumentParser(description="Build install-os-in-usb_<version>_amd64.deb.")
     parser.add_argument("--wheel", type=Path, help="package this wheel instead of building one")
+    parser.add_argument(
+        "--qt-wheels",
+        type=Path,
+        help="folder with the PySide6-Essentials and shiboken6 wheels, instead of downloading",
+    )
     parser.add_argument(
         "--output",
         type=Path,
@@ -395,7 +589,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        deb = build(args.wheel.resolve() if args.wheel else None, args.output.resolve())
+        qt_wheels = sorted(args.qt_wheels.resolve().glob("*.whl")) if args.qt_wheels else None
+        deb = build(
+            args.wheel.resolve() if args.wheel else None,
+            args.output.resolve(),
+            qt_wheels=qt_wheels,
+        )
     except (BuildError, project_metadata.MetadataError, subprocess.CalledProcessError) as error:
         print(f"build_deb: {error}", file=sys.stderr)
         return 1

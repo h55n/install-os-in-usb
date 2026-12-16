@@ -175,9 +175,25 @@ bisogno né di Python né di pip:
 | Installer per Windows | `install-os-in-usb-<ver>-setup.exe` |
 | Windows portabile | `install-os-in-usb-<ver>-windows-x64.zip` |
 | AppImage | `install-os-in-usb-<ver>-x86_64.AppImage` |
-| Pacchetto Debian | `install-os-in-usb_<ver>_all.deb` |
+| Pacchetto Debian | `install-os-in-usb_<ver>_amd64.deb` |
+| Pacchetto Fedora | `install-os-in-usb-<ver>-1.noarch.rpm` |
+| Pacchetto Arch Linux | `install-os-in-usb-<ver>-1-any.pkg.tar.zst` |
 
-`<ver>` è `[project].version` in `pyproject.toml`, uguale a `__version__`.
+`<ver>` è `[project].version` in `pyproject.toml`, uguale a `__version__`; il `.deb` e
+il `.rpm` scrivono una pre-release con la tilde (`0.5.0~rc1`), che sia dpkg sia rpm
+mettono prima della versione finale.
+
+**Quale pacchetto contiene Qt.** Il pacchetto Debian include PySide6 (le stesse
+wheel fissate dell'AppImage, ridotte a ciò che il programma carica) in
+`/usr/lib/install-os-in-usb`, perché Debian 12 e Ubuntu 24.04 LTS non hanno PySide6
+e Debian 13 lo ha solo per il proprio Python; i suoi `Depends` sono le librerie di
+sistema a cui Qt si collega, quindi apt le scarica. Fedora e Arch Linux hanno
+PySide6 nei loro repository, quindi i loro pacchetti dipendono da quello e non
+dipendono dall'architettura; i moduli stanno in `/usr/share/install-os-in-usb`,
+fuori dalla site-packages numerata per versione, così un nuovo Python della
+distribuzione non li lascia orfani. `packaging/linux/native/build_native.py`
+costruisce entrambi, riusando i passaggi comuni di
+`packaging/linux/deb/build_deb.py`.
 
 **Risorse.** `install_os_in_usb/resources/` è un pacchetto Python che contiene
 l'icona: `icon.svg` è il sorgente, mentre `icon-256.png` e `icon.ico` (con più

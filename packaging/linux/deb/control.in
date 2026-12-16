@@ -7,23 +7,62 @@
 # line.
 Package: install-os-in-usb
 Version: @VERSION@
-Architecture: all
+Architecture: amd64
 Maintainer: @MAINTAINER@
 Installed-Size: @INSTALLED_SIZE@
-# The interface needs PySide6 6.6 or later, as pyproject.toml says. Debian 13
-# and Ubuntu 26.04 LTS have it; Ubuntu 24.04 has no PySide6 packages at all,
-# which is why the .deb starts from those releases (the AppImage covers older
-# ones). The xcb and offscreen Qt platform plugins ship in libqt6gui6, which
-# python3-pyside6.qtgui already depends on.
+# PySide6 6.12 comes inside the package (/usr/lib/install-os-in-usb), so the
+# package installs where the distribution has no PySide6 of its own: Debian 12
+# and Ubuntu 24.04 LTS. Its wheels are built for CPython's stable ABI (3.10
+# and later) and glibc 2.34; the program itself needs Python 3.11.
+#
+# What follows python3 is what the bundled Qt links to and does not carry:
+# glibc, the C++ runtime, X11/xcb, Wayland, OpenGL/EGL, fonts, D-Bus, GLib.
+# Read from the NEEDED entries of the Qt libraries and plugins the program
+# loads (QtCore, QtGui, QtWidgets, QtDBus; the xcb, wayland and offscreen
+# platforms; image formats, icon engines, input contexts). The names are the
+# ones before Debian's 64-bit time_t transition: the renamed t64 packages of
+# Debian 13 and Ubuntu 24.04 provide them, so one name works everywhere.
 #
 # util-linux (wipefs, blkid, lsblk) and coreutils (chroot) are not listed:
 # they are Essential, so always installed, and lintian rejects an unversioned
 # dependency on an Essential package.
 Depends:
  python3 (>= 3.11),
- python3-pyside6.qtcore (>= 6.6),
- python3-pyside6.qtgui (>= 6.6),
- python3-pyside6.qtwidgets (>= 6.6),
+ libc6 (>= 2.34),
+ libstdc++6,
+ libgcc-s1,
+ zlib1g,
+ libzstd1,
+ libbrotli1,
+ libglib2.0-0,
+ libdbus-1-3,
+ libfontconfig1,
+ libfreetype6,
+ libgssapi-krb5-2,
+ libegl1,
+ libgl1,
+ libx11-6,
+ libx11-xcb1,
+ libxcb1,
+ libxcb-cursor0,
+ libxcb-glx0,
+ libxcb-icccm4,
+ libxcb-image0,
+ libxcb-keysyms1,
+ libxcb-randr0,
+ libxcb-render0,
+ libxcb-render-util0,
+ libxcb-shape0,
+ libxcb-shm0,
+ libxcb-sync1,
+ libxcb-util1,
+ libxcb-xfixes0,
+ libxcb-xkb1,
+ libxkbcommon0,
+ libxkbcommon-x11-0,
+ libwayland-client0,
+ libwayland-cursor0,
+ libwayland-egl1,
 # Virtual machine mode: QEMU and its UEFI firmware. qemu-system-gui holds
 # QEMU's window (GTK and SDL); qemu-system-x86 only recommends it, and without
 # it QEMU falls back to a VNC server nobody is looking at, so the guest's

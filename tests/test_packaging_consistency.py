@@ -232,6 +232,7 @@ def workflows_for(path: str) -> set[str]:
         "appimage": "package-linux-appimage.yml",
         "deb": "package-linux-deb.yml",
         "windows": "package-windows.yml",
+        "native": "package-linux-native.yml",
     }
     return {
         name
@@ -240,13 +241,13 @@ def workflows_for(path: str) -> set[str]:
     }
 
 
-EVERY = {"appimage", "deb", "windows"}
+EVERY = {"appimage", "deb", "windows", "native"}
 
 
 @pytest.mark.parametrize(
     ("changed", "expected"),
     [
-        # The program and its metadata go into all three.
+        # The program and its metadata go into every package.
         ("src/install_os_in_usb/gui/app.py", EVERY),
         ("pyproject.toml", EVERY),
         ("packaging/project_metadata.py", EVERY),
@@ -254,22 +255,30 @@ EVERY = {"appimage", "deb", "windows"}
         (".github/actions/package-version/action.yml", EVERY),
         # Each package's own folder rebuilds that package only.
         ("packaging/linux/appimage/build-appimage.sh", {"appimage"}),
-        ("packaging/linux/appimage/requirements.txt", {"appimage"}),
+        # The pinned PySide6 is in the AppImage and in the .deb.
+        ("packaging/linux/appimage/requirements.txt", {"appimage", "deb"}),
         ("packaging/linux/deb/control.in", {"deb"}),
-        ("packaging/linux/deb/build_deb.py", {"deb"}),
+        # The Fedora and Arch builder reuses the .deb builder's shared steps.
+        ("packaging/linux/deb/build_deb.py", {"deb", "native"}),
+        ("packaging/linux/native/PKGBUILD.in", {"native"}),
+        ("packaging/linux/native/install-os-in-usb.spec.in", {"native"}),
         ("packaging/windows/installer.iss", {"windows"}),
         ("packaging/windows/requirements.txt", {"windows"}),
         (".github/workflows/package-linux-appimage.yml", {"appimage"}),
         (".github/workflows/package-linux-deb.yml", {"deb"}),
         (".github/workflows/package-windows.yml", {"windows"}),
-        # The desktop files are in both Linux packages.
-        (f"packaging/linux/{resources.APP_ID}.metainfo.xml", {"appimage", "deb"}),
-        (f"packaging/linux/{resources.APP_ID}.desktop", {"appimage", "deb"}),
-        # The licence texts travel in the two packages that bundle libraries.
-        ("LICENSE", {"appimage", "windows"}),
+        (".github/workflows/package-linux-native.yml", {"native"}),
+        # The desktop files are in every Linux package.
+        (f"packaging/linux/{resources.APP_ID}.metainfo.xml", {"appimage", "deb", "native"}),
+        (f"packaging/linux/{resources.APP_ID}.desktop", {"appimage", "deb", "native"}),
+        # The licence texts travel in the packages that bundle libraries, and
+        # the GPL and Unicode texts in the Fedora and Arch packages, whose
+        # policies want them in /usr/share/licenses. The .deb refers to
+        # /usr/share/common-licenses.
+        ("LICENSE", {"appimage", "windows", "native"}),
         ("THIRD-PARTY-LICENSES.md", {"appimage", "windows"}),
         ("licenses/LGPL-3.0.txt", {"appimage", "windows"}),
-        ("licenses/Unicode-3.0.txt", {"appimage", "windows"}),
+        ("licenses/Unicode-3.0.txt", {"appimage", "windows", "native"}),
         # Nothing a package contains.
         ("README.md", set()),
         ("CHANGELOG.md", set()),

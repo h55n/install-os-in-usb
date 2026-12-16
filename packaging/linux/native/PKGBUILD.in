@@ -1,0 +1,39 @@
+# Arch Linux package of Install OS in USB, filled in by build_native.py,
+# which also puts the files together in root/ next to this file from the
+# project's wheel: package() only copies them, so the package holds exactly
+# what the .deb and the .rpm hold.
+pkgname=install-os-in-usb
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Install Windows or Linux on an external USB drive"
+arch=('any')
+url="@HOMEPAGE@"
+license=('GPL-3.0-or-later' 'Unicode-3.0')
+depends=(
+  'python>=3.11'
+  'pyside6>=6.6'
+  # Virtual machine mode: QEMU, its GTK window and the UEFI firmware.
+  'qemu-system-x86'
+  'qemu-ui-gtk'
+  'edk2-ovmf'
+  # Offline Debian/Ubuntu mode.
+  'squashfs-tools'
+  'parted'
+  'dosfstools'
+  'e2fsprogs'
+  'util-linux'
+  'systemd'
+  # The graphical password prompt before a disk is written.
+  'polkit'
+)
+optdepends=(
+  'swtpm: emulated TPM 2.0 for Windows 11 in virtual machine mode'
+  'udisks2: check the boot files of the drive after virtual machine mode'
+)
+install=install-os-in-usb.install
+# The staged files are final: nothing to strip, no debug package.
+options=('!strip' '!debug')
+
+package() {
+  cp -a "$startdir/root/." "$pkgdir/"
+}

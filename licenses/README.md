@@ -30,5 +30,9 @@ release it unpacks (see `packaging/linux/appimage/build-appimage.sh`), the
 Windows package from the Python and the PyInstaller it was frozen with (see
 `packaging/windows/build.ps1`).
 
-The Debian package bundles nothing, so it carries neither file: it refers to
-`/usr/share/common-licenses` as Debian policy requires.
+The Debian package refers to `/usr/share/common-licenses` for the GPL and the
+LGPL, as Debian policy requires: it bundles PySide6 and Qt, which are under the
+LGPL, and its copyright file says so. The Fedora and Arch Linux packages
+bundle nothing and carry `LICENSE` and `Unicode-3.0.txt` in
+`/usr/share/licenses/install-os-in-usb`, where those distributions expect
+them.

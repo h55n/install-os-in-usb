@@ -7,7 +7,8 @@ version 3 or later** (see [`LICENSE`](LICENSE)).
 
 One thing that is not the project's own is part of the program itself, so it
 is in every form the program is distributed in: the source, the pip package,
-the Debian package, the AppImage and the Windows package.
+the Debian, Fedora and Arch Linux packages, the AppImage and the Windows
+package.
 
 | Component | Version | Licence | Source |
 | --- | --- | --- | --- |
@@ -20,14 +21,19 @@ file carries the whole notice at its top, and the text is in
 [`licenses/Unicode-3.0.txt`](licenses/Unicode-3.0.txt). The licence is
 permissive and compatible with the GPLv3.
 
-## In the AppImage and in the Windows package only
+## In the AppImage, the Debian package and the Windows package
 
-Running the program from source, from pip or from the Debian package pulls
-nothing of the following in: the `.deb` depends on Debian's own Qt and PySide6
-packages, and pip resolves PySide6 from PyPI. The **AppImage** and the
-**Windows installer and portable zip** are different — they carry a copy of
-these components inside them, so this notice and the licence texts travel with
-those two packages.
+Running the program from source, from pip, or from the Fedora or Arch Linux
+package pulls nothing of the following in: pip resolves PySide6 from PyPI, and
+the Fedora and Arch packages depend on their distribution's own PySide6. The
+**AppImage**, the **Debian package** and the **Windows installer and portable
+zip** are different — they carry a copy of some of these components inside
+them, so this notice and the licence texts travel with those packages. The
+Debian package carries PySide6-Essentials, shiboken6 and the Qt libraries only,
+from the same pinned wheels as the AppImage, in `/usr/lib/install-os-in-usb`
+(Debian 12 and Ubuntu 24.04 LTS have no PySide6 of their own); its copyright
+file names them, and the LGPL text is Debian's own
+`/usr/share/common-licenses/LGPL-3`.
 
 | Component | Version | Licence | Source |
 | --- | --- | --- | --- |

@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import shlex
+import subprocess
+import sys
+
 import pytest
 
 from install_os_in_usb.core import privileges
@@ -80,6 +85,71 @@ def test_windows_elevation_escapes_quotes_in_paths(unprivileged, monkeypatch):
     monkeypatch.setattr(privileges, "elevation_tool", lambda: "uac")
     script = privileges.elevate_command(["qemu.exe", "-cdrom", "D:\\Franco's\\win.iso"])[3]
     assert "'D:\\Franco''s\\win.iso'" in script
+
+
+# What QEMU is really started with on Windows, and the ways an argument can
+# go wrong on its way through PowerShell into another program's command line.
+AWKWARD_ARGUMENTS = [
+    "-drive",
+    r"file=C:\Users\Mario Rossi\Downloads\Win11.iso,format=raw,if=none,id=installiso,media=cdrom",
+    r"C:\Program Files\qemu\share\edk2-x86_64-code.fd",
+    "D:\\Franco's ISOs\\win.iso",
+    'una "citazione" dentro',
+    "C:\\cartella con spazi\\",  # a backslash right before the closing quote
+    r"\\server\share\con spazi\x.iso",
+    "tab\tdentro",
+    "",
+    "senza-spazi",
+    "già fatto",
+    "%PATH% $env:PATH `n $(Get-Date)",
+]
+
+
+@pytest.mark.parametrize("argument", AWKWARD_ARGUMENTS)
+def test_windows_argument_follows_the_rules_programs_parse_by(argument):
+    # The rules of the Microsoft C runtime, which Python's own
+    # subprocess.list2cmdline implements for the same purpose.
+    assert privileges.windows_argument(argument) == subprocess.list2cmdline([argument])
+
+
+def test_windows_elevation_quotes_each_argument_for_the_child(unprivileged, monkeypatch):
+    monkeypatch.setattr(privileges, "elevation_tool", lambda: "uac")
+    iso = r"file=C:\Users\Mario Rossi\Downloads\Win11.iso,format=raw"
+    script = privileges.elevate_command(["qemu.exe", "-drive", iso])[3]
+    # A PowerShell literal holding the argument already quoted for QEMU.
+    assert f"""-ArgumentList @('-drive','"{iso}"')""" in script
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Start-Process is Windows PowerShell")
+def test_every_argument_reaches_the_started_program_as_one_argument(
+    unprivileged, monkeypatch, tmp_path
+):
+    # Issue #40.  Start-Process joins -ArgumentList with spaces and quotes
+    # nothing, so an ISO under C:\Users\Mario Rossi\ reached QEMU as two
+    # arguments.  This runs the real PowerShell and a real child and reads
+    # back what the child received.  Only "-Verb RunAs" is left out, so that
+    # no UAC prompt appears: Start-Process builds the child's command line
+    # from -ArgumentList in the same way with or without it.
+    monkeypatch.setattr(privileges, "elevation_tool", lambda: "uac")
+    folder = tmp_path / "cartella con spazi"
+    folder.mkdir()
+    received = folder / "argv.json"
+    child = folder / "child.py"
+    child.write_text(
+        "import json, sys\n"
+        "with open(sys.argv[1], 'w', encoding='utf-8') as out:\n"
+        "    json.dump(sys.argv[2:], out)\n",
+        encoding="utf-8",
+    )
+    command = privileges.elevate_command(
+        [sys.executable, str(child), str(received), *AWKWARD_ARGUMENTS]
+    )
+    assert " -Verb RunAs" in command[3]
+    command[3] = command[3].replace(" -Verb RunAs", " -WindowStyle Hidden")
+    subprocess.run(
+        command, check=True, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW
+    )
+    assert json.loads(received.read_text(encoding="utf-8")) == AWKWARD_ARGUMENTS
 
 
 def test_no_helper_runs_the_command_unchanged(unprivileged, monkeypatch):
@@ -207,8 +277,28 @@ def test_the_deb_command_is_recognised(host, monkeypatch):
 def test_a_relative_command_is_made_absolute(host, monkeypatch):
     host("Linux")
     started_as(monkeypatch, "./bin/install-os-in-usb")
-    monkeypatch.setattr(privileges.os, "getcwd", lambda: "/home/mario/.venv")
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", "/home/mario/.venv")
     assert privileges.launch_method().path == VENV_COMMAND
+
+
+def test_a_relative_command_means_where_the_program_started_not_where_it_is_now(
+    host, monkeypatch
+):
+    host("Linux")
+    started_as(monkeypatch, "./bin/install-os-in-usb")
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", "/home/mario/.venv")
+    # Something changed directory since: the command did not move with it.
+    monkeypatch.setattr(privileges.os, "getcwd", lambda: "/tmp/altrove")
+    assert privileges.launch_method().path == VENV_COMMAND
+
+
+def test_a_relative_command_is_not_guessed_when_the_start_directory_is_unknown(
+    host, monkeypatch
+):
+    host("Linux")
+    started_as(monkeypatch, "./bin/install-os-in-usb")
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", "")
+    assert privileges.launch_method().kind is privileges.LaunchKind.OTHER
 
 
 def test_a_bare_command_name_is_looked_up(host, monkeypatch):
@@ -255,6 +345,34 @@ def test_windows_pip_command_keeps_its_path_when_no_exe_is_found(host, monkeypat
     assert privileges.launch_method() == privileges.Launch(privileges.LaunchKind.COMMAND, script)
 
 
+def test_a_relative_windows_command_is_made_absolute(host, monkeypatch):
+    # An administrator PowerShell opens in C:\Windows\System32, where
+    # .venv\Scripts\install-os-in-usb.exe names nothing.
+    relative = r".venv\Scripts\install-os-in-usb"
+    host("Windows", {relative: relative + ".EXE"})
+    started_as(monkeypatch, relative)
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", r"C:\Users\Mario Rossi\progetto")
+    absolute = r"C:\Users\Mario Rossi\progetto\.venv\Scripts\install-os-in-usb.EXE"
+    assert privileges.launch_method() == privileges.Launch(
+        privileges.LaunchKind.COMMAND, absolute
+    )
+    assert privileges.run_as_admin_hint().splitlines()[-1] == f"& '{absolute}'"
+
+
+def test_a_relative_windows_command_gets_its_exe_back_too(host, monkeypatch):
+    # Python 3.11: which() finds nothing for a path with a directory part.
+    relative = r".venv\Scripts\install-os-in-usb"
+    host("Windows")
+    started_as(monkeypatch, relative)
+    monkeypatch.setattr(privileges, "_START_DIRECTORY", r"C:\progetto")
+    absolute = r"C:\progetto\.venv\Scripts\install-os-in-usb"
+    real_isfile = privileges.os.path.isfile
+    monkeypatch.setattr(
+        privileges.os.path, "isfile", lambda path: path == absolute + ".exe" or real_isfile(path)
+    )
+    assert privileges.launch_method().path == absolute + ".exe"
+
+
 def test_windows_python_dash_m_is_other_even_with_the_command_installed(host):
     host("Windows", {"install-os-in-usb": r"C:\Python\Scripts\install-os-in-usb.exe"})
     assert privileges.launch_method().kind is privileges.LaunchKind.OTHER
@@ -266,6 +384,26 @@ def test_appimage_hint_names_the_real_file_through_sudo(host, inside_appimage):
     assert "AppImage come root" in hint
     # The command stands alone on its last line, with nothing glued to it.
     assert hint.splitlines()[-1] == f"sudo -E {APPIMAGE}"
+
+
+@pytest.mark.parametrize(
+    ("name", "typed"),
+    [
+        ("Install OS in USB.AppImage", "'Install OS in USB.AppImage'"),
+        ("usb; rm -rf ~.AppImage", "'usb; rm -rf ~.AppImage'"),
+        ("usb$(reboot).AppImage", "'usb$(reboot).AppImage'"),
+        ("install-os-in-usb.AppImage", "install-os-in-usb.AppImage"),
+    ],
+)
+def test_an_appimage_in_usr_bin_is_quoted_by_name(host, name, typed):
+    # In /usr/bin the file is named without its directory, and an AppImage is
+    # called whatever its file is called.  The line is there to be pasted.
+    host("Linux", {**SUDO, **PKEXEC})
+    launch = privileges.Launch(privileges.LaunchKind.APPIMAGE, f"/usr/bin/{name}")
+    commands = privileges.restart_commands(launch, env={})
+    assert commands[0] == f"sudo -E {typed}"
+    assert commands[1] == f"pkexec {typed}"
+    assert shlex.split(commands[0]) == ["sudo", "-E", name]
 
 
 def test_appimage_hint_quotes_a_path_with_spaces(host, inside_appimage, monkeypatch):

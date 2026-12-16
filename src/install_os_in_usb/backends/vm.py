@@ -107,6 +107,8 @@ SWTPM_START_TIMEOUT = 5.0
 # Volume labels of Microsoft's ISOs (CCCOMA_X64FRE_IT-IT_DV9, CPBA_X64FRE...)
 # and of the ones the Media Creation Tool writes (ESD-ISO).
 _WINDOWS_LABEL_RE = re.compile(r"(X64|X86|A64|ARM64)FREV?_|^ESD-ISO$|^CCCOMA_|^CPBA_|^CCSA_")
+# The same labels name the architecture: X64FRE, X86FRE, A64FRE (arm64).
+_OTHER_ARCHITECTURE_LABEL_RE = re.compile(r"(X86|A64|ARM64)FREV?_")
 # Files only a Windows installation medium has.
 _WINDOWS_FILES = ("sources/install.wim", "sources/install.esd", "sources/boot.wim", "bootmgr")
 # Where the ISO9660 primary volume descriptor keeps the volume label.
@@ -243,22 +245,65 @@ def iso_volume_label(iso_path: str) -> str:
     return descriptor[_LABEL_SLICE].decode("ascii", "replace").strip()
 
 
+def other_architecture(iso_path: str) -> str:
+    """``"X86"``, ``"A64"``... when the label says the ISO is not x64, else ``""``.
+
+    VM mode has no check like offline Windows mode's, and needs none to be
+    safe: the virtual machine is x86-64 with 64-bit UEFI firmware, which
+    starts neither an arm64 nor a 32-bit Windows installer, so the amd64
+    answer file is never left unread by a Windows that got installed.  The
+    label is only read to say so before the user waits for a boot that will
+    not happen.
+    """
+    match = _OTHER_ARCHITECTURE_LABEL_RE.search(iso_volume_label(iso_path).upper())
+    return match.group(1) if match else ""
+
+
 def looks_like_windows_iso(iso_path: str) -> bool:
     """True for a Windows installation medium.
 
     Microsoft's ISOs keep their files in UDF and often show only a README in
     the ISO9660 tree, so the volume label is checked first and the tree only
-    as a second opinion.
+    as a second opinion.  The tree is read for its names only, which does not
+    refuse files over 4 GiB: on a current image ``sources/install.wim`` is
+    one, and it is the very file being looked for.
+
+    A re-mastered image with its own label and its files only in UDF is
+    still not recognised; :meth:`VmBackend._prepare_answers` says so in the
+    log rather than leave it silent.
     """
     if _WINDOWS_LABEL_RE.search(iso_volume_label(iso_path).upper()):
         return True
-    from install_os_in_usb.backends.linux_offline import iso_index
+    from install_os_in_usb.backends.linux_offline import iso_names
 
     try:
-        entries = iso_index(iso_path)
+        names = iso_names(iso_path)
     except BackendError:
         return False
-    return any(name in entries for name in _WINDOWS_FILES)
+    return any(name in names for name in _WINDOWS_FILES)
+
+
+def closing_message(check: esp.BootCheck) -> str:
+    """The last line of a VM run, from what was found on the drive.
+
+    Closing the window without installing ends the run exactly like a
+    finished installation does, so the line is about the drive, not the run.
+    """
+    if check.bootable:
+        return (
+            "Macchina virtuale chiusa. Sul disco c'è un sistema che si avvia dal "
+            "percorso UEFI standard: se l'installazione è arrivata in fondo, il disco è "
+            "pronto."
+        )
+    if check.status in ("missing", "no-esp"):
+        return (
+            "Macchina virtuale chiusa. Sul disco non c'è un sistema avviabile: "
+            "l'installazione non risulta completata. Riavviala e portala fino in fondo."
+        )
+    return (
+        "Macchina virtuale chiusa. I file di avvio non sono stati controllati (vedi "
+        "sopra): prova il disco su un PC prima di contarci."
+    )
 
 
 def check_requirements() -> list[Requirement]:
@@ -467,9 +512,15 @@ class VmBackend:
             return self._run(request, progress)
         finally:
             # Also covers the early returns on cancel and any error raised
-            # between taking the drive and starting QEMU.
-            self._restore_disk(progress)
-            self._cleanup()
+            # between taking the drive and starting QEMU.  Nested so that
+            # neither can stop the other: _restore_disk() calls the caller's
+            # progress callback, and one that raises must not leave swtpm
+            # running and the work directory - firmware variables, answer
+            # file - behind for the life of the program.
+            try:
+                self._restore_disk(progress)
+            finally:
+                self._cleanup()
 
     def _restore_disk(self, progress: ProgressCallback) -> None:
         """Give back a drive taken by release_disk(); a no-op the second time.
@@ -558,14 +609,22 @@ class VmBackend:
                 f"QEMU è terminato con codice {code}. "
                 "Controlla il registro qui sopra per i dettagli."
             )
-        progress(95, "Controllo dei file di avvio per gli altri PC…")
-        for line in self._check_boot_files(request):
+        # QEMU exiting with 0 means the window was closed, not that anything
+        # was installed: the program cannot see inside the virtual machine.
+        # So this reports what is on the drive now, and claims no more.
+        progress(
+            95,
+            "Macchina virtuale chiusa. Controllo dei file di avvio che ci sono ora sul "
+            "disco (il programma non può sapere se l'installazione è arrivata in fondo)…",
+        )
+        check = self._check_boot_files(request)
+        for line in check.lines:
             progress(None, line)
-        progress(100, "Macchina virtuale chiusa. Il disco è pronto per l'avvio.")
+        progress(100, closing_message(check))
         return code
 
     @staticmethod
-    def _check_boot_files(request: InstallRequest) -> list[str]:
+    def _check_boot_files(request: InstallRequest) -> esp.BootCheck:
         """Check the removable media path, if the device is still that drive.
 
         The virtual machine can run for hours; a drive unplugged and replaced
@@ -574,13 +633,32 @@ class VmBackend:
         try:
             disks.ensure_unchanged(request.disk_device, request.expected_disk)
         except BackendError as exc:
-            return [f"Controllo dei file di avvio saltato: {exc}"]
-        return esp.ensure_fallback_loader(request.disk_device)
+            return esp.BootCheck("failed", (f"Controllo dei file di avvio saltato: {exc}",))
+        return esp.check_fallback_loader(request.disk_device)
 
     def _prepare_answers(self, request: InstallRequest, progress: ProgressCallback) -> str | None:
         """Write the answer-file stick for a Windows ISO; ``None`` for any other."""
         if not looks_like_windows_iso(request.iso_path):
+            # Said out loud: an unrecognised Windows image is installed
+            # without the file, and nothing else would ever show it.
+            progress(
+                None,
+                "Nessun file di risposte aggiunto: la ISO non è stata riconosciuta come "
+                "Windows. Se invece lo è (un'immagine rimasterizzata, con un'etichetta "
+                "diversa dal solito), senza quel file la cifratura del dispositivo può "
+                "legare BitLocker al TPM emulato, e su un altro PC Windows chiederebbe "
+                "una chiave di ripristino che non esiste: disattiva la cifratura del "
+                "dispositivo in Windows prima di spostare il disco.",
+            )
             return None
+        other = other_architecture(request.iso_path)
+        if other:
+            progress(
+                None,
+                f"Attenzione: dall'etichetta questa ISO di Windows è per un'altra "
+                f"architettura ({other}). La macchina virtuale è un PC x64: "
+                "l'installazione con ogni probabilità non partirà. Usa un'ISO x64.",
+            )
         assert self._workdir is not None
         path = os.path.join(self._workdir, "answers.img")
         fatimage.write_image(

@@ -166,6 +166,91 @@ def test_an_image_without_editions_is_refused():
         wo.choose_image([])
 
 
+@pytest.mark.parametrize(
+    ("code", "name"), [(9, "amd64"), (12, "arm64"), (0, "x86"), (5, "arm"), (77, "77")]
+)
+def test_parse_architecture_names_disms_numbers(code, name):
+    output = json.dumps({"Languages": ["it-IT"], "Architecture": code})
+    assert wo.parse_architecture(output) == name
+
+
+def test_parse_architecture_is_empty_when_dism_does_not_say():
+    assert wo.parse_architecture(json.dumps({"Languages": ["it-IT"]})) == ""
+    assert wo.parse_architecture(json.dumps({"Architecture": None})) == ""
+    assert wo.parse_architecture(json.dumps({"Architecture": ""})) == ""
+    assert wo.parse_architecture("") == ""
+    with pytest.raises(BackendError, match="illeggibili"):
+        wo.parse_architecture("Get-WindowsImage : accesso negato")
+
+
+@pytest.mark.parametrize(
+    ("value", "name"),
+    [("arm64", "arm64"), ("ARM64", "arm64"), ("x64", "amd64"), ("amd64", "amd64"),
+     ("12", "arm64"), ("9", "amd64"), ("x86", "x86"), ("riscv64", "riscv64"), (12.0, "12.0")],
+)
+def test_an_architecture_that_is_not_the_expected_number_is_still_read(value, name):
+    # DISM gives a number.  If one day it gives a word, the guard must not
+    # open because the value was unexpected: "arm64" as text is still arm64.
+    assert wo.parse_architecture(json.dumps({"Architecture": value})) == name
+
+
+@pytest.mark.parametrize("value", ["arm64", "12", "riscv64", 12.0])
+def test_an_unexpected_architecture_value_cannot_slip_past_the_guard(orchestration, value):
+    orchestration["image_details"]["Architecture"] = value
+    with pytest.raises(BackendError, match="immagine di Windows è per processori"):
+        run_collecting(orchestration)
+    assert orchestration["diskpart"] == []
+
+
+def test_an_image_that_does_not_say_its_architecture_is_let_through_out_loud(orchestration):
+    del orchestration["image_details"]["Architecture"]
+    code, events = run_collecting(orchestration)
+    assert code == 0
+    said = [text for _, text in events if "non ha indicato l'architettura" in text]
+    assert len(said) == 1 and "x64" in said[0]
+
+
+def test_a_known_architecture_is_not_commented_on(orchestration):
+    _, events = run_collecting(orchestration)
+    assert not any("architettura" in text for _, text in events)
+
+
+def test_cleanup_finishes_when_the_progress_callback_raises(orchestration, monkeypatch):
+    # The ISO stays mounted and the work directory stays behind if reporting
+    # a problem half way through the cleanup can stop the cleanup.
+    backend = orchestration["backend"]
+    faked = backend._powershell
+
+    def powershell(script):
+        if "Dismount-DiskImage" in script:
+            raise BackendError("il file è in uso")
+        return faked(script)
+
+    monkeypatch.setattr(backend, "_powershell", powershell)
+    removed: list[str] = []
+    monkeypatch.setattr(wo.shutil, "rmtree", lambda path, **k: removed.append(path))
+
+    def progress(percent, text):
+        if "ISO è rimasta aperta" in text:
+            raise RuntimeError("la finestra è stata chiusa")
+
+    with pytest.raises(RuntimeError, match="finestra"):
+        backend.run(orchestration["request"], progress)
+    assert len(removed) == 1
+    assert backend._workdir is None and backend._mounted_iso is None and backend._letters == []
+
+
+def test_only_the_architecture_the_answer_file_is_written_for_is_accepted():
+    wo.require_supported_architecture("amd64")  # must not raise
+    wo.require_supported_architecture("")  # DISM did not say: not a reason to refuse
+    with pytest.raises(BackendError, match=r"ARM a 64 bit \(arm64\)"):
+        wo.require_supported_architecture("arm64")
+    with pytest.raises(BackendError, match=r"32 bit \(x86\)"):
+        wo.require_supported_architecture("x86")
+    with pytest.raises(BackendError, match="di tipo 77"):
+        wo.require_supported_architecture("77")
+
+
 def test_parse_languages_reads_the_default():
     output = json.dumps({"Languages": ["en-US", "it-IT"], "DefaultLanguageIndex": 1})
     assert wo.parse_languages(output) == (["en-US", "it-IT"], "it-IT")
@@ -349,6 +434,8 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
         lambda root: checked_esp.append(root) or ["EFI/BOOT/BOOTX64.EFI presente"],
     )
     backend = wo.WindowsOfflineBackend()
+    # What Get-WindowsImage -Index answers; 9 is DISM's number for x64.
+    image_details = {"Languages": ["it-IT"], "DefaultLanguageIndex": 0, "Architecture": 9}
 
     def run_command(argv, on_line=None):
         commands.append(list(argv))
@@ -364,7 +451,7 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
         if "Mount-DiskImage" in script:
             return "False|E"
         if "-Index" in script:
-            return json.dumps({"Languages": ["it-IT"], "DefaultLanguageIndex": 0})
+            return json.dumps(image_details)
         if "Get-WindowsImage" in script:
             return json.dumps([{"ImageIndex": 1, "ImageName": "Windows 11 Home"},
                                {"ImageIndex": 6, "ImageName": "Windows 11 Pro"}])
@@ -384,6 +471,7 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
         "diskpart": diskpart_scripts,
         "esp": checked_esp,
         "iso_root": iso_root,
+        "image_details": image_details,
     }
 
 
@@ -401,6 +489,30 @@ def test_run_does_the_steps_in_order(orchestration):
     tools = [c[0] if c[0] != "dism" else c[1] for c in orchestration["commands"]
              if c[0] != "powershell"]
     assert tools == ["diskpart", "/Apply-Image", "/Image:W:\\", "bcdboot", "diskpart"]
+
+
+@pytest.mark.parametrize(
+    ("code", "said"), [(12, "ARM a 64 bit (arm64)"), (0, "32 bit (x86)")]
+)
+def test_an_image_for_another_architecture_is_refused_before_the_drive_is_touched(
+    orchestration, code, said
+):
+    # Windows would ignore the whole answer file on such an image, silently:
+    # no local account, and no SAN policy keeping the host's disks offline.
+    orchestration["image_details"]["Architecture"] = code
+    with pytest.raises(BackendError) as refused:
+        run_collecting(orchestration)
+    assert said in str(refused.value)
+    assert not any(c[0] in ("diskpart", "dism", "bcdboot") for c in orchestration["commands"])
+    assert orchestration["diskpart"] == []
+    assert orchestration["written"] == {}
+
+
+def test_the_architecture_is_asked_for_in_the_call_that_has_it(orchestration):
+    run_collecting(orchestration)
+    scripts = [c[1] for c in orchestration["commands"] if c[0] == "powershell"]
+    details = next(script for script in scripts if "-Index" in script)
+    assert "Architecture" in details
 
 
 def test_run_partitions_the_selected_disk(orchestration):

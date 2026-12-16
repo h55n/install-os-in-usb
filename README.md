@@ -310,8 +310,6 @@ Contributions are welcome, from a one-line fix to a whole backend.
 | Qt / PySide6 | [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
 | Windows internals | Offline Windows mode from a Linux host: applying the image with wimlib is easy, writing the BCD store without `bcdboot` is the open question |
 | Packaging | [One version check instead of four](https://github.com/hackinglabs-stack/install-os-in-usb/issues/39) across the packaging workflows |
-| Windows answer files | [The answer file assumes amd64](https://github.com/hackinglabs-stack/install-os-in-usb/issues/30) and is silently ignored on other images |
-| UEFI boot | [The Secure Boot chain is only half checked](https://github.com/hackinglabs-stack/install-os-in-usb/issues/28) · [more bootloader layouts](https://github.com/hackinglabs-stack/install-os-in-usb/issues/32) |
 
 Every pull request gets a first answer within two days, and every merged
 contribution is credited — see [How pull requests are handled](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md#how-pull-requests-are-handled).

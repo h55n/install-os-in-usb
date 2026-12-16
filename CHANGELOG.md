@@ -10,6 +10,65 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+Everything below comes from the review of v0.3 and v0.4: the follow-up issues it
+opened, fixed.
+
+### Changed
+
+- **Offline Windows takes the languages and time zones Windows takes**
+  ([#36](https://github.com/hackinglabs-stack/install-os-in-usb/issues/36)). The time zone table was 35 entries written by hand, nearly all
+  European; it is now generated from Unicode CLDR and the IANA tz database, 598
+  names, so `Asia/Kolkata` or `America/Mexico_City` no longer mean choosing UTC and
+  fixing it after the first boot. The form offers time zones and languages from
+  around the world instead of five European ones, starts from the time zone and
+  language of the computer it runs on, and still takes anything typed. Languages
+  with a script, a numeric region or a variant are accepted: `sr_RS@latin`,
+  `es_419`, `ca_ES@valencia`, `zh-Hans-CN`.
+- **VM mode reports what is on the drive, not what it assumes happened**
+  ([#33](https://github.com/hackinglabs-stack/install-os-in-usb/issues/33)). Closing the virtual machine without installing used to end with
+  "Il disco è pronto per l'avvio". The last line now comes from the boot files that
+  were found, and the log says when a Windows ISO was not recognised and so got no
+  answer file. A Windows ISO whose `install.wim` is larger than 4 GiB is now
+  recognised by its files.
+- **More boot loaders are repaired when `EFI/BOOT/BOOTX64.EFI` is missing**
+  ([#32](https://github.com/hackinglabs-stack/install-os-in-usb/issues/32)): openSUSE's `shim.efi` and `grub.efi`, systemd-boot, and a loader
+  left in `EFI/BOOT` under its own name.
+
+### Fixed
+
+- **A Windows image that is not x64 is refused before the drive is erased**
+  ([#30](https://github.com/hackinglabs-stack/install-os-in-usb/issues/30)). Windows ignores, without a word, an answer file written for another
+  architecture: no local account, and the internal disks of the PCs the drive is
+  started on left online.
+- **Secure Boot: the whole chain is checked** ([#28](https://github.com/hackinglabs-stack/install-os-in-usb/issues/28)). Offline Linux mode said
+  the drive was portable as soon as `BOOTX64.EFI` existed; with Secure Boot that file
+  is shim, which needs `grubx64.efi` beside it. Whether it is shim is read from the
+  file itself, so the check holds whichever way `grub-install` chose. shim's
+  `fbx64.efi` now follows one rule in every mode: removed when the drive starts
+  without it, kept when it is what starts the drive.
+- **The removable boot loader is written safely** ([#31](https://github.com/hackinglabs-stack/install-os-in-usb/issues/31)): what it loads
+  first, the loader itself last, each file complete before it gets its name, and never
+  over a file that is already there.
+- **A failing `lsblk` is no longer reported as "no EFI partition"** ([#32](https://github.com/hackinglabs-stack/install-os-in-usb/issues/32)).
+- **Offline Linux validates the system language** ([#29](https://github.com/hackinglabs-stack/install-os-in-usb/issues/29)). It was the one
+  account field left unchecked, and a value with a quote or a line break ended up
+  running as root on the installed system. User name, computer name and time zone no
+  longer accept a trailing line break either.
+- **`grub-install` is given `--uefi-secure-boot` only where it has that option**
+  ([#34](https://github.com/hackinglabs-stack/install-os-in-usb/issues/34)), instead of failing at 85% on a system with upstream GRUB. From the
+  same issue: a command that exits without reading its input is reported by its own
+  error instead of a traceback, and every mode finishes cleaning up (drive given
+  back, ISO closed, work directory removed) even when the interface fails while it
+  is being told about it.
+- **Windows: a space in the path of the ISO or of QEMU's firmware no longer stops
+  QEMU from starting** when the program runs without administrator rights
+  ([#40](https://github.com/hackinglabs-stack/install-os-in-usb/issues/40)).
+- **Windows: an EFI partition that could not be unmounted after the boot-file check
+  is reported** ([#35](https://github.com/hackinglabs-stack/install-os-in-usb/issues/35)), instead of staying mounted in a temporary folder with
+  nothing said.
+- **The restart advice** names an AppImage in `/usr/bin` in quotes, and on Windows
+  gives a relative command its full path.
+
 ## [0.4.1] – 2026-12-15
 
 ### Fixed

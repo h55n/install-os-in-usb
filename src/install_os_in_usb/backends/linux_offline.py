@@ -46,9 +46,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from install_os_in_usb.backends.base import (
     BackendError,
@@ -57,7 +59,7 @@ from install_os_in_usb.backends.base import (
     Requirement,
     UserSettings,
 )
-from install_os_in_usb.core import disks, privileges, proc, unmount
+from install_os_in_usb.core import disks, esp, privileges, proc, unmount
 
 # The ISO9660 logical sector size.  Every extent address is in these units.
 SECTOR_SIZE = 2048
@@ -143,19 +145,23 @@ REGENERATE_INITRAMFS = (
     "else echo 'nessun generatore di initramfs (dracut o initramfs-tools)' >&2; exit 1; fi"
 )
 
-# The removable media path GRUB is installed at, and shim's fallback binary,
-# relative to the ESP.
-REMOVABLE_LOADER = os.path.join("EFI", "BOOT", "BOOTX64.EFI")
-SHIM_FALLBACK = os.path.join("EFI", "BOOT", "fbx64.efi")
-
 # ISO9660 directory record flag bit 7: file has additional extents (> 4 GiB).
 _ISO_FLAG_MULTI_EXTENT = 0x80
 
-_USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-_HOSTNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$")
-_TIMEZONE_RE = re.compile(r"^[A-Za-z0-9_+/-]+$")
+# Checked with fullmatch(): "$" also matches just before a trailing newline, and
+# "mario\n" is not a user name.
+_USERNAME_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+_HOSTNAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}")
+_TIMEZONE_RE = re.compile(r"[A-Za-z0-9_+/-]+")
 # The GECOS field is colon-separated, and a newline would end the passwd line.
 _FULL_NAME_FORBIDDEN = (":", "\n", "\r")
+# A glibc locale name: language, then optionally _TERRITORY, .codeset and
+# @modifier ("it_IT.UTF-8", "ca_ES@valencia", "es_419", "C.UTF-8").  It is
+# written inside double quotes into /etc/default/locale, which the installed
+# system's scripts source as root - so nothing that could end the quotes.
+_LOCALE_RE = re.compile(
+    r"[A-Za-z]{1,8}(_[A-Za-z0-9]{2,8})?(\.[A-Za-z0-9][A-Za-z0-9_-]*)?(@[A-Za-z0-9]+)?"
+)
 
 _READ_CHUNK = 1024 * 1024
 
@@ -185,9 +191,19 @@ def _directory_record(data: bytes, offset: int) -> tuple[bytes, int, int, int] |
 
 
 def _walk_iso_directory(
-    handle, extent: int, size: int, prefix: str, files: dict[str, tuple[int, int]]
+    handle,
+    directory: tuple[int, int],
+    prefix: str,
+    files: dict[str, tuple[int, int]],
+    strict: bool = True,
 ) -> None:
-    """Collect every file below one directory extent into ``files``."""
+    """Collect every file below one ``(extent, size)`` directory into ``files``.
+
+    A file in several extents (over 4 GiB) cannot be extracted by this
+    reader, so with ``strict`` it is an error.  Without, it is listed under
+    its first extent: enough for a caller that only asks which files exist.
+    """
+    extent, size = directory
     handle.seek(extent * SECTOR_SIZE)
     data = handle.read(size)
     offset = 0
@@ -206,17 +222,19 @@ def _walk_iso_directory(
         name = raw_name.decode("latin-1").split(";", 1)[0].lower()
         path = f"{prefix}/{name}" if prefix else name
         if flags & 0x02:
-            _walk_iso_directory(handle, child_extent, child_size, path, files)
+            _walk_iso_directory(handle, (child_extent, child_size), path, files, strict)
         else:
             if (flags & _ISO_FLAG_MULTI_EXTENT) or path in files:
-                raise BackendError(
-                    f"File multi-extent non supportato nella ISO (> 4 GiB): {path}"
-                )
+                if strict:
+                    raise BackendError(
+                        f"File multi-extent non supportato nella ISO (> 4 GiB): {path}"
+                    )
+                files.setdefault(path, (child_extent, child_size))
+                continue
             files[path] = (child_extent, child_size)
 
 
-def iso_index(iso_path: str | Path) -> dict[str, tuple[int, int]]:
-    """Return ``{path: (extent, size)}`` for every file in an ISO9660 image."""
+def _read_iso_tree(iso_path: str | Path, strict: bool) -> dict[str, tuple[int, int]]:
     try:
         with open(iso_path, "rb") as handle:
             handle.seek(16 * SECTOR_SIZE)
@@ -228,10 +246,29 @@ def iso_index(iso_path: str | Path) -> dict[str, tuple[int, int]]:
                 raise BackendError(f"ISO senza directory principale: {iso_path}")
             _, extent, size, _ = root
             files: dict[str, tuple[int, int]] = {}
-            _walk_iso_directory(handle, extent, size, "", files)
+            _walk_iso_directory(handle, (extent, size), "", files, strict)
     except OSError as exc:
         raise BackendError(f"Impossibile aprire la ISO: {exc}") from exc
     return files
+
+
+def iso_index(iso_path: str | Path) -> dict[str, tuple[int, int]]:
+    """Return ``{path: (extent, size)}`` for every file in an ISO9660 image.
+
+    Refuses an image holding a file over 4 GiB: such a file is in several
+    extents, and one ``(extent, size)`` could only describe its first piece.
+    """
+    return _read_iso_tree(iso_path, strict=True)
+
+
+def iso_names(iso_path: str | Path) -> frozenset[str]:
+    """The lower-case path of every file in an ISO9660 image, large files included.
+
+    For a caller that only asks which files exist.  It returns names and
+    nothing else on purpose: with the extents of a file over 4 GiB in hand,
+    :func:`extract_iso_file` would write its first piece and call it done.
+    """
+    return frozenset(_read_iso_tree(iso_path, strict=False))
 
 
 def iso_entries(iso_path: str | Path) -> list[str]:
@@ -420,6 +457,56 @@ def secure_boot_available(root: str) -> bool:
     return bool(shim) and os.path.isfile(os.path.join(root, SIGNED_GRUB))
 
 
+def removable_loader_is_shim(root: str, esp_root: str) -> bool:
+    """True when ``EFI/BOOT/BOOTX64.EFI`` is the extracted system's signed shim.
+
+    Decided from the files, not from what grub-install was asked: it copies
+    the signed shim there byte for byte, so the two files either are the same
+    or the loader is something else.  That holds whichever way grub-install
+    chose its mode - told to, or by its own default.
+    """
+    installed = esp.esp_files(esp_root).get(esp.REMOVABLE_PATH.lower())
+    if installed is None:
+        return False
+    loader = os.path.join(esp_root, *installed.split("/"))
+    try:
+        return any(_same_bytes(loader, shim) for shim in Path(root).glob(SIGNED_SHIM_GLOB))
+    except OSError:
+        return False
+
+
+def _same_bytes(first: str | Path, second: str | Path) -> bool:
+    """True when the two files have the same content.
+
+    Read and compared here rather than with ``filecmp.cmp``, which remembers
+    its answers by size and modification time: two different files of the
+    same size written in the same instant would be "equal" from its cache.
+    """
+    if os.path.getsize(first) != os.path.getsize(second):
+        return False
+    with open(first, "rb") as one, open(second, "rb") as other:
+        while True:
+            chunk = one.read(_READ_CHUNK)
+            if chunk != other.read(_READ_CHUNK):
+                return False
+            if not chunk:
+                return True
+
+
+SECURE_BOOT_OPTION = "--uefi-secure-boot"
+
+
+def grub_install_has(help_text: str, option: str = SECURE_BOOT_OPTION) -> bool:
+    """True when the output of ``grub-install --help`` lists ``option``.
+
+    ``--uefi-secure-boot`` is a Debian and Ubuntu addition, not upstream
+    GRUB.  A derivative that ships the signed shim and GRUB with an upstream
+    ``grub-install`` would answer "unrecognized option" - at 85%, on a drive
+    already erased, partitioned and filled.
+    """
+    return re.search(rf"(?<![\w-]){re.escape(option)}(?![\w-])", help_text) is not None
+
+
 def bootloader_commands(root: str, secure_boot: bool = False) -> list[ChrootCommand]:
     """Install a UEFI GRUB that boots on machines the drive has never seen.
 
@@ -441,7 +528,7 @@ def bootloader_commands(root: str, secure_boot: bool = False) -> list[ChrootComm
         "--removable",
     ]
     if secure_boot:
-        grub_install.append("--uefi-secure-boot")
+        grub_install.append(SECURE_BOOT_OPTION)
     return [
         chroot_command(root, ["debconf-set-selections"], stdin=GRUB_DEBCONF),
         chroot_command(root, grub_install),
@@ -550,15 +637,20 @@ def validate_request(request: InstallRequest) -> None:
     user = request.user
     if not user.username:
         raise BackendError("Nome utente mancante: la modalità offline crea un account.")
-    if not _USERNAME_RE.match(user.username):
+    if not _USERNAME_RE.fullmatch(user.username):
         raise BackendError(f"Nome utente non valido: {user.username}")
     if any(character in user.full_name for character in _FULL_NAME_FORBIDDEN):
         raise BackendError(
             "Nome e cognome non validi: non possono contenere «:» né ritorni a capo."
         )
-    if not _HOSTNAME_RE.match(hostname_of(user)):
+    if not _HOSTNAME_RE.fullmatch(hostname_of(user)):
         raise BackendError(f"Nome del computer non valido: {hostname_of(user)}")
-    if not _TIMEZONE_RE.match(user.timezone) or ".." in user.timezone:
+    if not _LOCALE_RE.fullmatch(user.locale):
+        raise BackendError(
+            f"Lingua del sistema non valida: {user.locale!r}. Deve avere la forma "
+            "it_IT.UTF-8."
+        )
+    if not _TIMEZONE_RE.fullmatch(user.timezone) or ".." in user.timezone:
         raise BackendError(f"Fuso orario non valido: {user.timezone}")
     if "\n" in user.password or "\r" in user.password:
         raise BackendError("La password non può contenere ritorni a capo.")
@@ -677,6 +769,21 @@ def create_workdir(iso_path: str | Path, required_bytes: int) -> str:
     raise BackendError(
         "Impossibile creare la cartella temporanea di lavoro: " + "; ".join(errors)
     )
+
+
+def _feed_stdin(pipe: IO[str], text: str) -> None:
+    """Write ``text`` to a child's standard input and close it.
+
+    A child that exits without reading it all breaks the pipe.  That is the
+    child's failure to report, through its exit code and its output - not a
+    traceback from here, on a drive that is already erased.  ``communicate()``
+    ignores the same errors for the same reason (on Windows the write fails
+    with ``EINVAL`` rather than ``EPIPE``, hence ``OSError``).
+    """
+    with contextlib.suppress(OSError):
+        pipe.write(text)
+    with contextlib.suppress(OSError):
+        pipe.close()
 
 
 class _Cancelled(Exception):
@@ -835,8 +942,8 @@ class LinuxOfflineBackend:
         argv: Sequence[str],
         stdin: str | None = None,
         forward: ProgressCallback | None = None,
-    ) -> None:
-        """Run one command and raise :class:`BackendError` if it fails.
+    ) -> str:
+        """Run one command, return its output, raise :class:`BackendError` if it fails.
 
         With ``forward`` every output line also goes to that callback as it
         arrives, for the slow steps that would otherwise sit silent.
@@ -867,15 +974,24 @@ class LinuxOfflineBackend:
                 f"Il comando {' '.join(argv)} è fallito (codice {process.returncode})."
                 + (f"\n{detail}" if detail else "")
             )
+        return output or ""
 
     @staticmethod
     def _stream_output(
         process: subprocess.Popen[str], stdin: str | None, forward: ProgressCallback
     ) -> str:
-        """Send ``stdin``, then pass each output line on and return them all."""
+        """Send ``stdin``, pass each output line on as it arrives, return them all.
+
+        The input is written from a thread of its own, as ``communicate()``
+        does it: written first and read afterwards, a child that fills its
+        output pipe before it has read its input would block for ever.
+        """
+        writer = None
         if stdin is not None and process.stdin is not None:
-            process.stdin.write(stdin)
-            process.stdin.close()
+            writer = threading.Thread(
+                target=_feed_stdin, args=(process.stdin, stdin), daemon=True
+            )
+            writer.start()
         lines: list[str] = []
         assert process.stdout is not None
         for raw_line in process.stdout:
@@ -884,6 +1000,8 @@ class LinuxOfflineBackend:
             if line:
                 forward(None, line)
         process.wait()
+        if writer is not None:
+            writer.join()
         return "\n".join(lines)
 
     def _expand_squashfs(self, squashfs: str, root: str, progress: ProgressCallback) -> None:
@@ -1026,43 +1144,76 @@ class LinuxOfflineBackend:
             except OSError as exc:
                 raise BackendError(f"Impossibile rimuovere {dbus_machine_id}: {exc}") from exc
 
-        secure_boot = secure_boot_available(root)
-        progress(
-            85,
-            "Installazione del bootloader UEFI (--removable, con Secure Boot)…"
-            if secure_boot
-            else "Installazione del bootloader UEFI (--removable, senza Secure Boot: "
-            "nel sistema mancano shim e GRUB firmati)…",
-        )
-        for command in bootloader_commands(root, secure_boot):
+        self._install_bootloader(root, progress)
+
+    def _install_bootloader(self, root: str, progress: ProgressCallback) -> None:
+        """Run grub-install the way this system's grub-install can be run."""
+        signed = secure_boot_available(root)
+        explicit = signed and self._grub_install_has_secure_boot(root, progress)
+        if explicit:
+            step = "Installazione del bootloader UEFI (--removable, con Secure Boot)…"
+        elif signed:
+            step = (
+                "Installazione del bootloader UEFI (--removable; il grub-install di "
+                f"questo sistema non ha l'opzione {SECURE_BOOT_OPTION}: dopo si controlla "
+                "che cosa ha installato)…"
+            )
+        else:
+            step = (
+                "Installazione del bootloader UEFI (--removable, senza Secure Boot: "
+                "nel sistema mancano shim e GRUB firmati)…"
+            )
+        progress(85, step)
+        for command in bootloader_commands(root, explicit):
             self._run_command(command.argv, command.stdin, forward=progress)
 
-        esp = os.path.join(root, ESP_MOUNT.lstrip("/"))
+        esp_root = os.path.join(root, ESP_MOUNT.lstrip("/"))
         progress(92, "Controllo dell'avvio su altri PC…")
-        self._check_removable_loader(esp, progress)
+        # Whatever was asked and whatever grub-install decided, the file on
+        # the ESP says which it is; and when it is shim, the check below
+        # wants the GRUB it starts next to it.
+        shim = removable_loader_is_shim(root, esp_root)
+        if signed and not shim:
+            # Asked for or not, the image could have had Secure Boot and the
+            # drive does not: worth more than silence.
+            progress(
+                None,
+                "Attenzione: grub-install non ha messo shim in EFI/BOOT/BOOTX64.EFI. Su un "
+                "PC con Secure Boot attivo la chiavetta non si avvierà.",
+            )
+        self._check_removable_loader(esp_root, progress, shim=shim)
 
-    def _check_removable_loader(self, esp: str, progress: ProgressCallback) -> None:
+    def _grub_install_has_secure_boot(self, root: str, progress: ProgressCallback) -> bool:
+        """Ask the extracted system's grub-install whether it knows the option."""
+        try:
+            help_text = self._run_command(chroot_command(root, ["grub-install", "--help"]).argv)
+        except BackendError as exc:
+            # No answer is not a reason to stop: without the option
+            # grub-install still runs, and still fails loudly if it must.
+            progress(None, f"grub-install --help non ha risposto ({exc}): proseguo senza.")
+            return False
+        return grub_install_has(help_text or "")
+
+    def _check_removable_loader(
+        self, esp_root: str, progress: ProgressCallback, shim: bool | None = None
+    ) -> None:
         """Make sure the drive boots from the removable media path, and only that.
 
         Firmware that finds no boot entry for the drive - which is every PC
         but none - starts ``EFI/BOOT/BOOTX64.EFI``.  If it is missing the
-        drive boots nowhere, so that is an error.  shim's ``fbx64.efi`` next
-        to it would instead write a boot entry into the NVRAM of every PC the
-        drive is started on, and has caused boot loops; grub-install never
-        removes an old copy, so it is removed here.
+        drive boots nowhere.  With Secure Boot that file is shim (``shim``),
+        which starts ``grubx64.efi`` from its own directory: without it the
+        drive stops just as surely, so that is an error too.
+
+        The files, the rule for shim's ``fbx64.efi`` and the reasons are in
+        :mod:`install_os_in_usb.core.esp`, shared with the other backends.
         """
-        if not os.path.isfile(os.path.join(esp, REMOVABLE_LOADER)):
-            raise BackendError(
-                "grub-install non ha creato EFI/BOOT/BOOTX64.EFI: la chiavetta non si "
-                "avvierebbe sugli altri PC."
-            )
-        fallback = os.path.join(esp, SHIM_FALLBACK)
-        if os.path.isfile(fallback):
-            try:
-                os.unlink(fallback)
-            except OSError as exc:
-                raise BackendError(f"Impossibile rimuovere {fallback}: {exc}") from exc
-            progress(None, "Rimosso fbx64.efi: nessuna voce verrà scritta nel firmware dei PC.")
+        try:
+            lines = esp.check_removable_loader(esp_root, shim)
+        except OSError as exc:
+            raise BackendError(f"Impossibile sistemare i file di avvio: {exc}") from exc
+        for line in lines:
+            progress(None, line)
         progress(None, "EFI/BOOT/BOOTX64.EFI presente: la chiavetta si avvia su altri PC UEFI.")
 
     # ------------------------------------------------------------------
@@ -1083,27 +1234,47 @@ class LinuxOfflineBackend:
         return any(os.path.ismount(path) for path in dict.fromkeys(candidates))
 
     def _cleanup(self, progress: ProgressCallback, disk_device: str) -> None:
-        """Sync, unmount everything safely, give the disk back and remove the work dir."""
-        self._sync()
+        """Sync, unmount everything safely, give the disk back and remove the work dir.
+
+        The steps report into a list and the list goes to ``progress`` at the
+        end.  ``progress`` is the caller's, a GUI callback crossing a thread
+        boundary: called along the way, one that raised would stop the
+        cleanup there, with the disk not given back and a work directory of
+        several gigabytes left behind.  Each step also runs whatever the one
+        before it did.
+        """
+        report: list[str] = []
         unmount_failed = False
         checked_mounts: list[str] = []
-        while self._mounts:
-            target = self._mounts.pop()
-            checked_mounts.append(target)
-            if not self._unmount(target):
-                unmount_failed = True
-                progress(None, f"Attenzione: impossibile smontare {target}.")
-        self._sync()
-        for line in unmount.restore_disk(disk_device):
+        try:
+            self._sync()
+            while self._mounts:
+                target = self._mounts.pop()
+                checked_mounts.append(target)
+                if not self._unmount(target):
+                    unmount_failed = True
+                    report.append(f"Attenzione: impossibile smontare {target}.")
+            self._sync()
+        finally:
+            try:
+                report += unmount.restore_disk(disk_device)
+            finally:
+                self._remove_workdir(report, unmount_failed, checked_mounts)
+                self._workdir = None
+                self._process = None
+        for line in report:
             progress(None, line)
-        if self._workdir and os.path.isdir(self._workdir):
-            if unmount_failed or self._has_active_mounts(checked_mounts):
-                progress(
-                    None,
-                    f"Attenzione: cartella di lavoro {self._workdir} non rimossa "
-                    "perché almeno un punto di mount è ancora attivo.",
-                )
-            else:
-                shutil.rmtree(self._workdir, ignore_errors=True)
-        self._workdir = None
-        self._process = None
+
+    def _remove_workdir(
+        self, report: list[str], unmount_failed: bool, checked_mounts: Sequence[str]
+    ) -> None:
+        if not self._workdir or not os.path.isdir(self._workdir):
+            return
+        # self._mounts is only non-empty here if unmounting was cut short.
+        if unmount_failed or self._mounts or self._has_active_mounts(checked_mounts):
+            report.append(
+                f"Attenzione: cartella di lavoro {self._workdir} non rimossa "
+                "perché almeno un punto di mount è ancora attivo."
+            )
+        else:
+            shutil.rmtree(self._workdir, ignore_errors=True)

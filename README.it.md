@@ -320,8 +320,6 @@ Le issue sono scritte in inglese, ma puoi commentare e chiedere in italiano.
 | Qt / PySide6 | [Traduzioni con Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
 | Windows | La modalità offline Windows da Linux: applicare l'immagine con wimlib è facile, scrivere il BCD senza `bcdboot` è la questione aperta |
 | Pacchetti | [Un solo controllo di versione invece di quattro](https://github.com/hackinglabs-stack/install-os-in-usb/issues/39) nei workflow di confezionamento |
-| File di risposte Windows | [Il file di risposte dà per scontato amd64](https://github.com/hackinglabs-stack/install-os-in-usb/issues/30) e su altre immagini viene ignorato in silenzio |
-| Avvio UEFI | [La catena Secure Boot è controllata a metà](https://github.com/hackinglabs-stack/install-os-in-usb/issues/28) · [altri schemi di bootloader](https://github.com/hackinglabs-stack/install-os-in-usb/issues/32) |
 
 Ogni pull request riceve una prima risposta entro due giorni e ogni contributo unito
 viene riconosciuto: vedi [Come vengono gestite le pull request](CONTRIBUTING.it.md#come-vengono-gestite-le-pull-request).

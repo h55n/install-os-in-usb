@@ -8,7 +8,12 @@ from __future__ import annotations
 
 import pytest
 
-from install_os_in_usb.backends.base import BackendError, InstallMode
+from install_os_in_usb.backends.base import (
+    OFFERED_LOCALES,
+    OFFERED_TIME_ZONES,
+    BackendError,
+    InstallMode,
+)
 from install_os_in_usb.core.disks import Disk
 from install_os_in_usb.gui import app as gui_app
 
@@ -21,6 +26,9 @@ def window(qapp, monkeypatch):
     monkeypatch.setattr(gui_app.disks, "disks_holding", lambda path: set())
     monkeypatch.setattr(gui_app.registry, "host_problem", lambda mode: "")
     monkeypatch.setattr(gui_app.privileges, "privilege_hint", lambda: "")
+    # The form starts from this machine's settings; the tests from fixed ones.
+    monkeypatch.setattr(gui_app.hostsettings, "time_zone", lambda: "")
+    monkeypatch.setattr(gui_app.hostsettings, "locale_name", lambda: "")
     win = gui_app.MainWindow()
     yield win
     win.close()
@@ -31,6 +39,9 @@ def window(qapp, monkeypatch):
 def empty_window(qapp, monkeypatch):
     monkeypatch.setattr(gui_app.disks, "list_removable_disks", list)
     monkeypatch.setattr(gui_app.privileges, "privilege_hint", lambda: "")
+    # The form starts from this machine's settings; the tests from fixed ones.
+    monkeypatch.setattr(gui_app.hostsettings, "time_zone", lambda: "")
+    monkeypatch.setattr(gui_app.hostsettings, "locale_name", lambda: "")
     win = gui_app.MainWindow()
     yield win
     win.close()
@@ -189,6 +200,71 @@ def test_offline_mode_builds_a_request_with_the_account(window, fake_iso):
     assert request.user.hostname == "chiavetta"
     assert request.user.locale == "en_GB.UTF-8"
     assert request.user.timezone == "Europe/London"
+
+
+def test_the_form_shows_the_lists_the_backends_are_tested_against(window):
+    # One list, read by the form and by the tests of both offline backends:
+    # the form cannot offer something a backend then refuses.
+    zones = window.timezone_combo
+    assert [zones.itemText(i) for i in range(zones.count())] == list(OFFERED_TIME_ZONES)
+    locales = window.locale_combo
+    assert [locales.itemText(i) for i in range(locales.count())] == list(OFFERED_LOCALES)
+    assert zones.currentText() == "Europe/Rome" and locales.currentText() == "it_IT.UTF-8"
+    assert {"Asia/Kolkata", "America/Mexico_City", "Africa/Johannesburg"} <= set(
+        OFFERED_TIME_ZONES
+    )
+
+
+def test_every_item_the_form_offers_is_one_the_program_can_translate(window):
+    # Read from the widgets, so the form and the table cannot drift apart.
+    from install_os_in_usb.backends import unattend
+
+    zones, locales = window.timezone_combo, window.locale_combo
+    for index in range(zones.count()):
+        unattend.windows_time_zone(zones.itemText(index))  # must not raise
+    for index in range(locales.count()):
+        unattend.windows_language(locales.itemText(index))  # must not raise
+    assert zones.count() > 40 and locales.count() > 15
+    assert zones.isEditable() and locales.isEditable()
+
+
+def test_the_form_starts_from_this_machines_own_settings(qapp, monkeypatch):
+    monkeypatch.setattr(gui_app.disks, "list_removable_disks", lambda: [FAKE_DISK])
+    monkeypatch.setattr(gui_app.privileges, "privilege_hint", lambda: "")
+    monkeypatch.setattr(gui_app.hostsettings, "time_zone", lambda: "Asia/Kolkata")
+    monkeypatch.setattr(gui_app.hostsettings, "locale_name", lambda: "hi_IN.UTF-8")
+    win = gui_app.MainWindow()
+    try:
+        assert win.timezone_combo.currentText() == "Asia/Kolkata"
+        assert win.locale_combo.currentText() == "hi_IN.UTF-8"
+        # Both were in the lists already: nothing was added twice.
+        assert win.timezone_combo.count() == len(OFFERED_TIME_ZONES)
+        assert win.locale_combo.count() == len(OFFERED_LOCALES)
+    finally:
+        win.close()
+
+
+def test_a_setting_the_lists_do_not_have_is_added_and_selected(qapp, monkeypatch):
+    monkeypatch.setattr(gui_app.disks, "list_removable_disks", lambda: [FAKE_DISK])
+    monkeypatch.setattr(gui_app.privileges, "privilege_hint", lambda: "")
+    monkeypatch.setattr(gui_app.hostsettings, "time_zone", lambda: "Asia/Kathmandu")
+    monkeypatch.setattr(gui_app.hostsettings, "locale_name", lambda: "ne_NP.UTF-8")
+    win = gui_app.MainWindow()
+    try:
+        assert win.timezone_combo.currentText() == "Asia/Kathmandu"
+        assert win.timezone_combo.itemText(0) == "Asia/Kathmandu"
+        assert win.timezone_combo.count() == len(OFFERED_TIME_ZONES) + 1
+        assert win.locale_combo.currentText() == "ne_NP.UTF-8"
+    finally:
+        win.close()
+
+
+def test_a_time_zone_that_is_not_in_the_list_can_still_be_typed(window, fake_iso):
+    window.iso_edit.setText(fake_iso)
+    select_mode(window, InstallMode.LINUX_OFFLINE)
+    fill_offline_form(window)
+    window.timezone_combo.setCurrentText("Asia/Kathmandu")
+    assert window.build_request().user.timezone == "Asia/Kathmandu"
 
 
 def test_offline_mode_needs_a_username(window, fake_iso):

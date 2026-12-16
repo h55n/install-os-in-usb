@@ -114,14 +114,56 @@ def _powershell_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def windows_argument(value: str) -> str:
+    """Quote one argument for a Windows command line, the way programs read it.
+
+    A Windows process receives one string, not a list, and splits it itself.
+    Nearly every program does that with the rules of the Microsoft C runtime
+    (QEMU among them, and ``CommandLineToArgvW`` agrees on arguments):
+
+    * an argument that is empty or holds a space or a tab goes in double quotes;
+    * a double quote inside it is written ``\\"``;
+    * backslashes mean themselves, except right before a double quote, where
+      each one is doubled - including the quote this function closes with, so
+      ``C:\\dir with space\\`` becomes ``"C:\\dir with space\\\\"``.
+
+    Same result as :func:`subprocess.list2cmdline` for a single argument.
+    """
+    needs_quotes = not value or " " in value or "\t" in value
+    pieces = ['"'] if needs_quotes else []
+    backslashes = 0
+    for character in value:
+        if character == "\\":
+            backslashes += 1
+            continue
+        # Pending backslashes are literal before an ordinary character; before
+        # a quote they are doubled, plus one more to escape the quote.
+        pieces.append("\\" * (backslashes * 2 + 1 if character == '"' else backslashes))
+        pieces.append(character)
+        backslashes = 0
+    pieces.append("\\" * (backslashes * 2 if needs_quotes else backslashes))
+    if needs_quotes:
+        pieces.append('"')
+    return "".join(pieces)
+
+
 def _windows_runas(command: list[str]) -> list[str]:
     """Build the PowerShell call that raises a UAC prompt and waits for the result.
 
     ``-Wait`` matters: the caller treats the returned command as the
     installation itself, so it has to block until the real process exits.
+
+    Each argument is quoted twice, for two different readers.
+    ``Start-Process`` joins ``-ArgumentList`` with single spaces and quotes
+    nothing, so an argument with a space - ``file=C:\\Users\\Mario
+    Rossi\\win.iso,format=raw`` - would reach the program as two.
+    :func:`windows_argument` quotes it for the program; the PowerShell
+    literal around that only gets it through PowerShell's own parser intact.
     """
     script = f"Start-Process -FilePath {_powershell_quote(command[0])} -Verb RunAs -Wait"
-    arguments = ",".join(_powershell_quote(argument) for argument in command[1:])
+    arguments = ",".join(
+        _powershell_quote(windows_argument(argument)) for argument in command[1:]
+    )
     if arguments:
         script += f" -ArgumentList @({arguments})"
     return ["powershell", "-NoProfile", "-Command", script]
@@ -175,6 +217,26 @@ def launch_method() -> Launch:
     return Launch(LaunchKind.OTHER)
 
 
+def _start_directory() -> str:
+    try:
+        return os.getcwd()
+    except OSError:  # removed while we were starting
+        return ""
+
+
+# Where the program was started.  A relative sys.argv[0] is relative to this,
+# whatever the working directory has become by the time somebody asks, so it
+# is read once, when this module is imported - which is at start-up.
+_START_DIRECTORY = _start_directory()
+
+
+def _from_start_directory(path: str, flavour=posixpath) -> str:
+    """``path`` made absolute against the directory the program was started in."""
+    if flavour.isabs(path) or not _START_DIRECTORY:
+        return path
+    return flavour.normpath(flavour.join(_START_DIRECTORY, path))
+
+
 def _appimage_path() -> str:
     """The AppImage file this process runs from, or ``""``.
 
@@ -206,9 +268,8 @@ def _posix_command_path() -> str:
         return ""
     if "/" not in argv0:
         return shutil.which(argv0) or ""
-    if not posixpath.isabs(argv0):
-        argv0 = posixpath.join(os.getcwd(), argv0)
-    return posixpath.normpath(argv0)
+    path = _from_start_directory(argv0, posixpath)
+    return posixpath.normpath(path) if posixpath.isabs(path) else ""
 
 
 def _windows_command_path() -> str:
@@ -218,7 +279,9 @@ def _windows_command_path() -> str:
     it back from Python 3.12 on; Python 3.11's ignores ``PATHEXT`` for a path
     with a directory part, so there the launcher's name is completed by hand.
     The full path matters: an administrator terminal does not have the virtual
-    environment the user activated, so the bare name may not run.
+    environment the user activated, so the bare name may not run - and it
+    opens in ``C:\\Windows\\System32``, where a path relative to the user's
+    project (``.venv\\Scripts\\install-os-in-usb``) names nothing.
     """
     argv0 = sys.argv[0] if sys.argv else ""
     name = ntpath.basename(argv0).lower()
@@ -226,18 +289,25 @@ def _windows_command_path() -> str:
         return ""
     found = shutil.which(argv0)
     if found:
-        return found
-    if not ntpath.isabs(argv0):
+        return _from_start_directory(found, ntpath)
+    path = _from_start_directory(argv0, ntpath)
+    if not ntpath.isabs(path):
         return ""
-    if not name.endswith(".exe") and os.path.isfile(argv0 + ".exe"):
-        return argv0 + ".exe"
-    return argv0
+    if not name.endswith(".exe") and os.path.isfile(path + ".exe"):
+        return path + ".exe"
+    return path
 
 
 def _shell_word(path: str) -> str:
-    """The AppImage or command as it has to be typed after sudo or pkexec."""
+    """The AppImage or command as it has to be typed after sudo or pkexec.
+
+    Quoted in both forms.  The command's own name needs none, but an AppImage
+    is called whatever its file is called: "Install OS in USB.AppImage"
+    printed bare would be four words to a shell, and a name holding ``;`` or
+    ``$(...)`` a different command, in a line whose only job is to be pasted.
+    """
     if posixpath.dirname(path) in _ROOT_PATH_DIRS:
-        return posixpath.basename(path)
+        return shlex.quote(posixpath.basename(path))
     return shlex.quote(path)
 
 

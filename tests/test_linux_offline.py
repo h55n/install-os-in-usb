@@ -7,14 +7,21 @@ the backend is replaced with a recorder.
 
 from __future__ import annotations
 
+import dataclasses
+import io
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from isoimage import build_iso
 
 from install_os_in_usb.backends import linux_offline
 from install_os_in_usb.backends.base import (
+    OFFERED_LOCALES,
+    OFFERED_TIME_ZONES,
     BackendError,
     InstallMode,
     InstallRequest,
@@ -39,101 +46,6 @@ from install_os_in_usb.backends.linux_offline import (
     user_commands,
     validate_request,
 )
-
-
-# ----------------------------------------------------------------------
-# A tiny ISO9660 image, so the parser is tested on real bytes
-# ----------------------------------------------------------------------
-def _record(name: bytes, extent: int, size: int, directory: bool) -> bytes:
-    length = 33 + len(name)
-    if length % 2:
-        length += 1
-    record = bytearray(length)
-    record[0] = length
-    record[2:6] = extent.to_bytes(4, "little")
-    record[6:10] = extent.to_bytes(4, "big")
-    record[10:14] = size.to_bytes(4, "little")
-    record[14:18] = size.to_bytes(4, "big")
-    record[25] = 0x02 if directory else 0
-    record[32] = len(name)
-    record[33 : 33 + len(name)] = name
-    return bytes(record)
-
-
-def build_iso(path, files: dict[str, bytes]) -> str:
-    """Write a minimal ISO9660 image containing ``files`` and return its path."""
-    tree: dict = {}
-    for file_path, content in files.items():
-        node = tree
-        parts = file_path.split("/")
-        for part in parts[:-1]:
-            node = node.setdefault(part, {})
-        node[parts[-1]] = content
-
-    directory_lba: dict[str, int] = {}
-    file_lba: dict[str, int] = {}
-    next_lba = 20
-
-    def assign_directories(node: dict, current: str) -> None:
-        nonlocal next_lba
-        directory_lba[current] = next_lba
-        next_lba += 1
-        for name, child in node.items():
-            if isinstance(child, dict):
-                assign_directories(child, f"{current}/{name}" if current else name)
-
-    assign_directories(tree, "")
-    for file_path in sorted(files):
-        file_lba[file_path] = next_lba
-        next_lba += 1
-
-    directory_data: dict[str, bytes] = {}
-
-    def build_directory(node: dict, current: str, parent_lba: int) -> bytes:
-        records = [
-            _record(b"\x00", directory_lba[current], 0, True),
-            _record(b"\x01", parent_lba, 0, True),
-        ]
-        for name, child in node.items():
-            child_path = f"{current}/{name}" if current else name
-            if isinstance(child, dict):
-                size = len(directory_data[child_path])
-                records.append(
-                    _record(name.upper().encode(), directory_lba[child_path], size, True)
-                )
-            else:
-                records.append(
-                    _record(f"{name.upper()};1".encode(), file_lba[child_path], len(child), False)
-                )
-        data = b"".join(records)
-        return data + b"\x00" * (-len(data) % linux_offline.SECTOR_SIZE)
-
-    def fill(node: dict, current: str, parent_lba: int) -> None:
-        for name, child in node.items():
-            if isinstance(child, dict):
-                child_path = f"{current}/{name}" if current else name
-                fill(child, child_path, directory_lba[current])
-        directory_data[current] = build_directory(node, current, parent_lba)
-
-    fill(tree, "", directory_lba[""])
-
-    image = bytearray(linux_offline.SECTOR_SIZE * (next_lba + 1))
-    pvd = bytearray(linux_offline.SECTOR_SIZE)
-    pvd[0] = 1
-    pvd[1:6] = b"CD001"
-    pvd[6] = 1
-    pvd[156 : 156 + 34] = _record(
-        b"\x00", directory_lba[""], len(directory_data[""]), True
-    )
-    image[16 * linux_offline.SECTOR_SIZE : 17 * linux_offline.SECTOR_SIZE] = pvd
-    for directory, data in directory_data.items():
-        start = directory_lba[directory] * linux_offline.SECTOR_SIZE
-        image[start : start + len(data)] = data
-    for file_path, content in files.items():
-        start = file_lba[file_path] * linux_offline.SECTOR_SIZE
-        image[start : start + len(content)] = content
-    path.write_bytes(image)
-    return str(path)
 
 
 @pytest.fixture
@@ -466,6 +378,67 @@ def test_validate_request_rejects_a_traversing_timezone(fake_iso):
         validate_request(make_request(fake_iso, user=user))
 
 
+@pytest.mark.parametrize(
+    "locale",
+    [
+        'it_IT.UTF-8"\nrm -rf /home #',  # ends the quotes in /etc/default/locale
+        'it_IT.UTF-8"',
+        "it_IT.UTF-8\n",
+        "it_IT.UTF-8\r\nLC_ALL=x",
+        "$(reboot)",
+        "`reboot`",
+        "it IT",
+        "../../etc",
+        "",
+    ],
+)
+def test_validate_request_rejects_a_locale_that_is_not_a_locale_name(fake_iso, locale):
+    user = UserSettings(username="mario", locale=locale)
+    with pytest.raises(BackendError, match="Lingua del sistema"):
+        validate_request(make_request(fake_iso, user=user))
+
+
+@pytest.mark.parametrize(
+    "locale",
+    ["it_IT.UTF-8", "en_GB.UTF-8", "ca_ES@valencia", "ca_ES.UTF-8@valencia", "sr_RS@latin",
+     "es_419", "de_DE", "ja_JP.eucJP", "C.UTF-8", "POSIX"],
+)
+def test_validate_request_accepts_the_locale_names_glibc_uses(fake_iso, locale):
+    user = UserSettings(username="mario", locale=locale)
+    validate_request(make_request(fake_iso, user=user))  # must not raise
+    assert linux_offline.locale_content(user) == f'LANG="{locale}"\n'
+
+
+def test_a_bad_locale_is_refused_before_anything_is_written(orchestration):
+    request = orchestration["request"]
+    bad = dataclasses.replace(request.user, locale='it_IT.UTF-8"\nreboot')
+    orchestration["request"] = dataclasses.replace(request, user=bad)
+    with pytest.raises(BackendError, match="Lingua del sistema"):
+        run_collecting(orchestration)
+    # Not one command was run and not one file written: the drive is untouched.
+    assert orchestration["commands"] == []
+    assert orchestration["written"] == {}
+
+
+def test_everything_the_form_offers_is_accepted(fake_iso):
+    for timezone in OFFERED_TIME_ZONES:
+        validate_request(make_request(fake_iso, user=UserSettings(username="m", timezone=timezone)))
+    for locale in OFFERED_LOCALES:
+        validate_request(make_request(fake_iso, user=UserSettings(username="m", locale=locale)))
+
+
+@pytest.mark.parametrize(
+    "field", ["username", "hostname", "timezone", "locale"],
+)
+def test_no_account_field_may_end_with_a_newline(fake_iso, field):
+    # "$" matches before a trailing newline, so "mario\n" used to pass.
+    good = {"username": "mario", "hostname": "pc-mario", "timezone": "Europe/Rome",
+            "locale": "it_IT.UTF-8"}
+    user = UserSettings(**{**good, field: good[field] + "\n"})
+    with pytest.raises(BackendError):
+        validate_request(make_request(fake_iso, user=user))
+
+
 def test_validate_request_rejects_a_password_with_newlines(fake_iso):
     user = UserSettings(username="mario", password="a\nroot:x")
     with pytest.raises(BackendError, match="password"):
@@ -567,6 +540,26 @@ def test_privilege_requirement_says_how_to_get_root(unprivileged_linux, from_app
 # ----------------------------------------------------------------------
 # The backend, with every command wrapper faked
 # ----------------------------------------------------------------------
+# The lines of "grub-install --help" that matter, as Debian 13 prints them.
+DEBIAN_GRUB_INSTALL_HELP = """\
+Usage: grub-install [OPTION...] [OPTION] [INSTALL_DEVICE]
+      --removable            the installation device is removable. This option
+                             is only available on EFI.
+      --no-uefi-secure-boot  do not install an image usable with UEFI Secure
+                             Boot, even if the system was currently started
+                             using it. This option is only available on EFI.
+      --uefi-secure-boot     install an image usable with UEFI Secure Boot.
+                             This option is only available on EFI and if the
+                             grub-efi-amd64-signed package is installed.
+"""
+# Upstream GRUB has neither option.
+UPSTREAM_GRUB_INSTALL_HELP = """\
+Usage: grub-install [OPTION...] [OPTION] [INSTALL_DEVICE]
+      --removable            the installation device is removable. This option
+                             is only available on EFI.
+"""
+
+
 class FakeProcess:
     """A stand-in for a child process, with no process involved."""
 
@@ -599,6 +592,27 @@ class FakeProcess:
 
     def kill(self):
         self.killed = True
+
+
+def write_files(root: str, files: dict[str, bytes]) -> None:
+    for relative, content in files.items():
+        target = Path(root, relative)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+
+
+def fake_grub_install(argv) -> None:
+    """Leave on the ESP what ``chroot <root> grub-install ...`` leaves there.
+
+    The removable loader and, on some versions, shim's fallback.  With
+    Secure Boot ``BOOTX64.EFI`` is shim, with the GRUB it starts beside it.
+    """
+    boot = os.path.join(argv[1], "boot", "efi", "EFI", "BOOT")
+    os.makedirs(boot, exist_ok=True)
+    signed = ("grubx64.efi",) if "--uefi-secure-boot" in argv else ()
+    for name in ("BOOTX64.EFI", "fbx64.efi", *signed):
+        with open(os.path.join(boot, name), "wb") as handle:
+            handle.write(b"efi")
 
 
 @pytest.fixture
@@ -643,17 +657,17 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
     backend = LinuxOfflineBackend()
 
     written: dict[str, str] = {}
+    # What the image is like: its grub-install, and files unsquashfs leaves.
+    grub_help = {"text": DEBIAN_GRUB_INSTALL_HELP, "asked": 0, "extracted": {}}
 
     def run_command(argv, stdin=None, forward=None):
+        if "--help" in argv:
+            # The question "do you know --uefi-secure-boot?", not a step.
+            grub_help["asked"] += 1
+            return grub_help["text"]
         commands.append((tuple(argv), stdin))
         if "grub-install" in argv:
-            # What grub-install leaves on the ESP: the removable loader, and
-            # on some versions shim's fallback, which has to go.
-            boot = os.path.join(argv[1], "boot", "efi", "EFI", "BOOT")
-            os.makedirs(boot, exist_ok=True)
-            for name in ("BOOTX64.EFI", "fbx64.efi"):
-                with open(os.path.join(boot, name), "wb") as handle:
-                    handle.write(b"efi")
+            fake_grub_install(argv)
 
     def write_file(path, content):
         written[path] = content
@@ -663,6 +677,7 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
 
     def expand(squashfs, root, progress):
         expanded.append(squashfs)
+        write_files(root, grub_help["extracted"])
 
     def mount(source, target, fstype=None, options=None):
         commands.append((("mount", source, target), None))
@@ -693,6 +708,7 @@ def orchestration(monkeypatch, tmp_path, fake_iso):
         "unmounted": unmounted,
         "restored": restored,
         "expanded": expanded,
+        "grub_help": grub_help,
     }
 
 
@@ -920,6 +936,62 @@ def test_expand_squashfs_tracks_the_real_extraction(monkeypatch):
     assert len(events) <= linux_offline.EXTRACTION_STEPS + 1  # not one log line per redraw
 
 
+def test_the_progress_bar_is_read_the_way_unsquashfs_really_writes_it(monkeypatch):
+    # The premise of the whole progress display: unsquashfs redraws its bar in
+    # place, so what arrives is ONE line whose pieces are separated by bare
+    # carriage returns, and only universal-newline translation makes lines of
+    # it.  The other tests hand over lines already split.  This one feeds the
+    # bytes through the same wrapper Popen(text=True) puts on the pipe.
+    redraws = b"".join(
+        b"\r[%-21s] %d/214003 %3d%%" % (b"=" * (n * 21 // 214003), n, n * 100 // 214003)
+        for n in (*range(0, 214003, 4280), 214003)
+    )
+    raw = (
+        b"Parallel unsquashfs: Using 8 processors\n"
+        b"185730 inodes (214003 blocks) to write\n\n" + redraws + b"\n\ncreated 160321 files\n"
+    )
+    assert raw.count(b"\r") > 40 and raw.count(b"\n") == 6
+    process = FakeProcess()
+    process.stdout = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")
+    monkeypatch.setattr(linux_offline.subprocess, "Popen", lambda *a, **k: process)
+    events: list[tuple[int | None, str]] = []
+    LinuxOfflineBackend()._expand_squashfs("fs.squashfs", "/root", lambda p, m: events.append(p))
+    assert events[0] == 20 and events[-1] == 70
+    assert events == sorted(events) and len(set(events)) > 10
+
+
+@pytest.mark.skipif(
+    not (shutil.which("mksquashfs") and shutil.which("unsquashfs")),
+    reason="needs squashfs-tools",
+)
+def test_the_real_unsquashfs_draws_its_bar_on_a_pipe(tmp_path):
+    # And the other half of the premise: with its output on a pipe, not a
+    # terminal, unsquashfs still draws the bar, and on stdout.  If it did not,
+    # every faked test would pass while the real bar sat at 20% for minutes.
+    # So this is the one test that can fail with no change to the code, and
+    # it is kept that way on purpose: a failure here is a finding about the
+    # unsquashfs installed on this machine, and it means the progress display
+    # is broken for its users.  It asks for little: unsquashfs draws the
+    # finished bar when it ends however short the run was (seen with 4.7.5 on
+    # 400 files of 20 kB), so only that last redraw is required.
+    source = tmp_path / "source"
+    source.mkdir()
+    for number in range(200):
+        (source / f"file{number}").write_bytes(os.urandom(4096))
+    image = tmp_path / "filesystem.squashfs"
+    subprocess.run(
+        ["mksquashfs", str(source), str(image), "-noappend", "-no-progress"],
+        check=True, capture_output=True,
+    )
+    events: list[tuple[int | None, str]] = []
+    LinuxOfflineBackend()._expand_squashfs(
+        str(image), str(tmp_path / "root"), lambda p, m: events.append((p, m))
+    )
+    assert events, "unsquashfs drew no progress bar"
+    assert events[-1] == (70, "Estrazione del sistema sulla chiavetta: 100%")
+    assert (tmp_path / "root" / "file0").stat().st_size == 4096
+
+
 def test_copy_progress_reports_each_tenth_with_a_message():
     backend = LinuxOfflineBackend()
     events: list[tuple[int | None, str]] = []
@@ -949,6 +1021,50 @@ def test_run_command_forwarding_still_reports_a_failure(monkeypatch):
     monkeypatch.setattr(linux_offline.subprocess, "Popen", lambda *a, **k: process)
     with pytest.raises(BackendError, match="disk not found"):
         backend._run_command(["grub-install"], forward=lambda p, m: None)
+
+
+# Real child processes: a fake has no pipe to break.
+STDIN_BIGGER_THAN_A_PIPE = "x" * (1024 * 1024)
+
+
+def test_a_child_that_leaves_without_reading_its_input_is_a_backend_error():
+    backend = LinuxOfflineBackend()
+    child = [sys.executable, "-c",
+             "import sys; sys.stdin.close(); print('partizione piena'); sys.exit(3)"]
+    forwarded: list[str] = []
+    # Not BrokenPipeError (OSError on Windows): the child's own exit code and
+    # words are the error, as with communicate().
+    with pytest.raises(BackendError, match="codice 3") as caught:
+        backend._run_command(
+            child, stdin=STDIN_BIGGER_THAN_A_PIPE, forward=lambda p, m: forwarded.append(m)
+        )
+    assert "partizione piena" in str(caught.value)
+    assert forwarded == ["partizione piena"]
+
+
+def test_input_and_output_both_bigger_than_a_pipe_do_not_block():
+    # Written first and read afterwards, this child would fill its output
+    # pipe while the parent was still blocked writing its input.
+    backend = LinuxOfflineBackend()
+    child = [sys.executable, "-c",
+             "import sys\n"
+             "for n in range(20000): print('riga', n, 'x' * 40)\n"
+             "sys.stdout.flush()\n"
+             "print('letti', len(sys.stdin.read()))\n"]
+    forwarded: list[str] = []
+    output = backend._run_command(
+        child, stdin=STDIN_BIGGER_THAN_A_PIPE, forward=lambda p, m: forwarded.append(m)
+    )
+    assert forwarded[-1] == f"letti {len(STDIN_BIGGER_THAN_A_PIPE)}"
+    assert len(forwarded) == 20001
+    assert output.splitlines()[-1] == forwarded[-1]
+
+
+def test_run_command_returns_the_output(monkeypatch):
+    backend = LinuxOfflineBackend()
+    process = FakeProcess(output=DEBIAN_GRUB_INSTALL_HELP)
+    monkeypatch.setattr(linux_offline.subprocess, "Popen", lambda *a, **k: process)
+    assert backend._run_command(["grub-install", "--help"]) == DEBIAN_GRUB_INSTALL_HELP
 
 
 def test_expand_squashfs_reports_a_failure(monkeypatch):
@@ -1065,6 +1181,22 @@ def _can_symlink(directory) -> bool:
     return True
 
 
+def test_iso_names_lists_a_file_over_4_gib_and_gives_nothing_to_extract_it_with(tmp_path):
+    iso = build_iso(
+        tmp_path / "big.iso",
+        {"sources/install.wim": b"x", "bootmgr": b"x"},
+        multi_extent=("sources/install.wim",),
+    )
+    with pytest.raises(BackendError, match="multi-extent"):
+        linux_offline.iso_index(iso)
+    names = linux_offline.iso_names(iso)
+    assert names == {"sources/install.wim", "bootmgr"}
+    # Names only: extract_iso_file() takes an index of (extent, size), and
+    # the first extent of a large file passed to it would be a truncated copy.
+    assert isinstance(names, frozenset)
+    assert not hasattr(names, "items")
+
+
 def test_iso_index_rejects_multi_extent_records(tmp_path):
     iso = tmp_path / "multi.iso"
     buf = bytearray(20 * linux_offline.SECTOR_SIZE)
@@ -1177,6 +1309,45 @@ def test_run_resets_machine_id_and_syncs_before_restore(orchestration):
     root = under(orchestration["work"], "root")
     assert orchestration["written"][under(root, "etc/machine-id")] == ""
     assert len(orchestration["synced"]) >= 2
+
+
+@pytest.mark.parametrize("raise_on", ["impossibile smontare", "Disco rimesso online"])
+def test_cleanup_finishes_when_the_progress_callback_raises(
+    orchestration, monkeypatch, raise_on
+):
+    # The callback is the interface's.  If it raises while the cleanup is
+    # reporting, the disk must still be given back, and the state cleared.
+    backend = orchestration["backend"]
+    if raise_on == "impossibile smontare":
+        monkeypatch.setattr(backend, "_unmount", lambda target: False)
+
+    def progress(percent, text):
+        if raise_on in text:
+            raise RuntimeError("la finestra è stata chiusa")
+
+    with pytest.raises(RuntimeError, match="finestra"):
+        backend.run(orchestration["request"], progress)
+    assert orchestration["restored"] == ["/dev/sdz"]
+    assert backend._workdir is None and backend._mounts == []
+    if raise_on == "Disco rimesso online":
+        # Everything was unmounted, so the work directory had to go too.
+        assert not orchestration["work"].exists()
+    else:
+        # Something is still mounted in there: it must not be deleted.
+        assert orchestration["work"].exists()
+
+
+def test_cleanup_gives_the_disk_back_even_if_unmounting_blows_up(orchestration, monkeypatch):
+    backend = orchestration["backend"]
+
+    def broken(target):
+        raise OSError("umount: I/O error")
+
+    monkeypatch.setattr(backend, "_unmount", broken)
+    with pytest.raises(OSError, match="I/O error"):
+        backend.run(orchestration["request"], lambda p, m: None)
+    assert orchestration["restored"] == ["/dev/sdz"]
+    assert orchestration["work"].exists()  # mounts were left: nothing is deleted
 
 
 def test_cleanup_skips_rmtree_when_unmount_fails(tmp_path, monkeypatch):
@@ -1343,8 +1514,8 @@ def test_run_removes_the_shim_fallback_and_says_so(orchestration, monkeypatch):
     leftovers: list[list[str]] = []
     original = backend._check_removable_loader
 
-    def check(esp, progress):
-        original(esp, progress)
+    def check(esp, progress, shim=None):
+        original(esp, progress, shim)
         leftovers.append(sorted(os.listdir(os.path.join(esp, "EFI", "BOOT"))))
 
     monkeypatch.setattr(backend, "_check_removable_loader", check)
@@ -1374,12 +1545,187 @@ def test_check_removable_loader_removes_fbx64_and_keeps_the_rest(tmp_path):
     assert any("fbx64.efi" in m for m in messages)
 
 
+def test_shim_without_its_grub_is_not_reported_as_portable(tmp_path):
+    # With Secure Boot BOOTX64.EFI is shim, and shim starts grubx64.efi from
+    # its own directory.  A GRUB that went to EFI/debian instead leaves a
+    # drive that stops at "Failed to open \\EFI\\BOOT\\grubx64.efi".
+    backend = LinuxOfflineBackend()
+    (tmp_path / "EFI" / "BOOT").mkdir(parents=True)
+    (tmp_path / "EFI" / "BOOT" / "BOOTX64.EFI").write_bytes(b"shim")
+    (tmp_path / "EFI" / "debian").mkdir()
+    (tmp_path / "EFI" / "debian" / "grubx64.efi").write_bytes(b"grub")
+    messages: list[str] = []
+    with pytest.raises(BackendError, match=r"grubx64\.efi"):
+        backend._check_removable_loader(
+            str(tmp_path), lambda p, m: messages.append(m), shim=True
+        )
+    assert not any("si avvia su altri PC" in message for message in messages)
+
+
+@pytest.mark.parametrize(
+    ("layout", "left"),
+    [
+        # The chain is complete without it: it goes.
+        (("BOOTX64.EFI", "grubx64.efi", "fbx64.efi"), ["BOOTX64.EFI", "grubx64.efi"]),
+        # It is what starts the drive: it stays.
+        (("BOOTX64.EFI", "fbx64.efi"), ["BOOTX64.EFI", "fbx64.efi"]),
+    ],
+)
+def test_both_backends_treat_the_shim_fallback_the_same_way(tmp_path, layout, left):
+    from install_os_in_usb.core import esp
+
+    trees = []
+    for name in ("offline", "vm"):
+        boot = tmp_path / name / "EFI" / "BOOT"
+        boot.mkdir(parents=True)
+        for file_name in layout:
+            (boot / file_name).write_bytes(b"efi")
+        trees.append(boot)
+    # Offline Linux mode, after grub-install; VM mode, after the installer.
+    LinuxOfflineBackend()._check_removable_loader(str(tmp_path / "offline"), lambda p, m: None)
+    esp.repair_fallback(str(tmp_path / "vm"))
+    assert [sorted(path.name for path in boot.iterdir()) for boot in trees] == [left, left]
+
+
+def test_the_loader_names_live_in_core_esp_only():
+    assert not hasattr(linux_offline, "REMOVABLE_LOADER")
+    assert not hasattr(linux_offline, "SHIM_FALLBACK")
+
+
 def test_run_uses_secure_boot_when_the_image_is_signed(orchestration, monkeypatch):
     monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    signed_shim_in(orchestration)
     _, events = run_collecting(orchestration)
     grub = next(c for c, _ in orchestration["commands"] if "grub-install" in c)
     assert "--uefi-secure-boot" in grub
     assert any("con Secure Boot" in text for _, text in events)
+    assert not any("non ha messo shim" in text for _, text in events)
+
+
+def signed_shim_in(orchestration, content: bytes = b"efi") -> None:
+    """Put a signed shim in the extracted system, as shim-signed installs it.
+
+    Same bytes as the fake grub-install writes to BOOTX64.EFI by default:
+    grub-install copies this very file there.
+    """
+    orchestration["grub_help"]["extracted"]["usr/lib/shim/shimx64.efi.signed"] = content
+
+
+def test_the_loader_is_shim_when_it_is_the_systems_signed_shim(tmp_path):
+    root, esp_root = tmp_path / "root", tmp_path / "root" / "boot" / "efi"
+    (root / "usr/lib/shim").mkdir(parents=True)
+    (root / "usr/lib/shim/shimx64.efi.signed").write_bytes(b"shim 15.8")
+    # FAT keeps whatever capitals the installer used.
+    (esp_root / "EFI" / "boot").mkdir(parents=True)
+    loader = esp_root / "EFI" / "boot" / "bootx64.efi"
+    loader.write_bytes(b"shim 15.8")
+    assert linux_offline.removable_loader_is_shim(str(root), str(esp_root)) is True
+    # Same size, written in the same instant: different all the same.
+    loader.write_bytes(b"grub 2.12")
+    assert linux_offline.removable_loader_is_shim(str(root), str(esp_root)) is False
+    loader.unlink()
+    assert linux_offline.removable_loader_is_shim(str(root), str(esp_root)) is False
+
+
+def test_without_a_signed_shim_in_the_system_the_loader_cannot_be_shim(tmp_path):
+    esp_root = tmp_path / "root" / "boot" / "efi"
+    (esp_root / "EFI" / "BOOT").mkdir(parents=True)
+    (esp_root / "EFI" / "BOOT" / "BOOTX64.EFI").write_bytes(b"anything")
+    assert linux_offline.removable_loader_is_shim(str(tmp_path / "root"), str(esp_root)) is False
+
+
+def test_shim_put_there_by_grub_installs_own_choice_still_needs_its_grub(
+    orchestration, monkeypatch
+):
+    # The derivative of #34: signed shim and GRUB in the image, a grub-install
+    # without --uefi-secure-boot.  Nobody told it to use shim, and it did - but
+    # left the signed GRUB somewhere else.  The files say so, whatever was asked.
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    orchestration["grub_help"]["text"] = UPSTREAM_GRUB_INSTALL_HELP
+    signed_shim_in(orchestration)
+    with pytest.raises(BackendError, match=r"shim.*grubx64\.efi"):
+        run_collecting(orchestration)
+
+
+def test_a_loader_that_is_not_shim_needs_nothing_beside_it(orchestration, monkeypatch):
+    # Same grub-install, but it installed its own unsigned image: no chain.
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    orchestration["grub_help"]["text"] = UPSTREAM_GRUB_INSTALL_HELP
+    signed_shim_in(orchestration, b"not what grub-install wrote")
+    code, events = run_collecting(orchestration)
+    assert code == 0
+    assert any("si avvia su altri PC" in text for _, text in events)
+
+
+def test_secure_boot_asked_for_and_not_delivered_is_said(orchestration, monkeypatch):
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    signed_shim_in(orchestration, b"not what grub-install wrote")
+    _, events = run_collecting(orchestration)
+    assert any("non ha messo shim" in text for _, text in events)
+
+
+def test_grub_install_has_reads_the_help_text():
+    assert linux_offline.grub_install_has(DEBIAN_GRUB_INSTALL_HELP)
+    assert not linux_offline.grub_install_has(UPSTREAM_GRUB_INSTALL_HELP)
+    # "--no-uefi-secure-boot" alone is not the option.
+    only_the_negation = "      --no-uefi-secure-boot  do not install a signed image\n"
+    assert not linux_offline.grub_install_has(only_the_negation)
+    assert not linux_offline.grub_install_has("")
+
+
+def test_a_grub_install_without_the_secure_boot_option_is_not_given_it(
+    orchestration, monkeypatch
+):
+    # Signed shim and GRUB in the image, an upstream grub-install: passing
+    # --uefi-secure-boot would end in "unrecognized option" at 85%, on a
+    # drive that is already erased and filled.
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    orchestration["grub_help"]["text"] = UPSTREAM_GRUB_INSTALL_HELP
+    code, events = run_collecting(orchestration)
+    assert code == 0
+    grub = next(c for c, _ in orchestration["commands"] if "grub-install" in c)
+    assert "--uefi-secure-boot" not in grub
+    assert any("non ha l'opzione --uefi-secure-boot" in text for _, text in events)
+    # It does not claim grub-install can pick shim by itself, and it says what
+    # the drive ended up with: no shim, so no Secure Boot.
+    assert not any("sceglie da solo" in text for _, text in events)
+    assert any("non ha messo shim" in text for _, text in events)
+    assert 100 in [percent for percent, _ in events]
+
+
+def test_a_grub_install_that_cannot_be_asked_is_run_without_the_option(
+    orchestration, monkeypatch
+):
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    backend = orchestration["backend"]
+    faked = backend._run_command
+
+    def run_command(argv, stdin=None, forward=None):
+        if "--help" in argv:
+            raise BackendError("Il comando chroot grub-install --help è fallito (codice 64).")
+        return faked(argv, stdin, forward)
+
+    monkeypatch.setattr(backend, "_run_command", run_command)
+    code, events = run_collecting(orchestration)
+    assert code == 0
+    grub = next(c for c, _ in orchestration["commands"] if "grub-install" in c)
+    assert "--uefi-secure-boot" not in grub
+    assert any("grub-install --help non ha risposto" in text for _, text in events)
+
+
+def test_the_image_is_not_asked_about_secure_boot_when_it_has_no_signed_loader(
+    orchestration, monkeypatch
+):
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: False)
+    code, _ = run_collecting(orchestration)
+    assert code == 0
+    assert orchestration["grub_help"]["asked"] == 0
+
+
+def test_an_image_with_a_signed_loader_is_asked_exactly_once(orchestration, monkeypatch):
+    monkeypatch.setattr(linux_offline, "secure_boot_available", lambda root: True)
+    run_collecting(orchestration)
+    assert orchestration["grub_help"]["asked"] == 1
 
 
 def test_run_says_when_secure_boot_is_not_possible(orchestration, monkeypatch):

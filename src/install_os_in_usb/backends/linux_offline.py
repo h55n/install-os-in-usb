@@ -393,6 +393,119 @@ def locale_content(settings: UserSettings) -> str:
     return f'LANG="{settings.locale}"\n'
 
 
+# Where Debian and Ubuntu keep the list of locales that can be generated, and
+# the file their locale-gen reads to know which ones should be.  Ubuntu's also
+# reads /var/lib/locales/supported.d, but takes /etc/locale.gen as well, and
+# its own "locale-gen es_ES.UTF-8" writes there; both scripts exit without
+# doing anything when that file is missing or empty.
+I18N_SUPPORTED = "/usr/share/i18n/SUPPORTED"
+LOCALE_GEN = "/etc/locale.gen"
+
+
+def _normalised_codeset(codeset: str) -> str:
+    """A codeset as glibc compares them: ``UTF-8`` -> ``utf8``, ``8859-1`` -> ``iso88591``."""
+    codeset = "".join(char.lower() for char in codeset if char.isalnum())
+    return "iso" + codeset if codeset.isdigit() else codeset
+
+
+def _without_codeset(locale: str) -> tuple[str, str]:
+    """``ca_ES.UTF-8@valencia`` -> ``("ca_ES@valencia", "utf8")``; no codeset gives ``""``."""
+    name, at, modifier = locale.partition("@")
+    language, dot, codeset = name.partition(".")
+    return language + at + modifier, _normalised_codeset(codeset) if dot else ""
+
+
+def normalised_locale(locale: str) -> str:
+    """The name ``locale -a`` lists for ``locale``: ``es_ES.UTF-8`` -> ``es_ES.utf8``.
+
+    glibc keeps only the letters and digits of the codeset, in lower case,
+    and puts ``iso`` in front of a codeset that is all digits; the language,
+    the territory and the modifier are left as they are.
+    """
+    name, at, modifier = locale.partition("@")
+    language, dot, codeset = name.partition(".")
+    if dot:
+        name = f"{language}.{_normalised_codeset(codeset)}"
+    return name + at + modifier
+
+
+def generate_locale_script(
+    supported: str = I18N_SUPPORTED, locale_gen: str = LOCALE_GEN
+) -> str:
+    """Shell script that makes locale ``$1`` (listed as ``$2``) exist in the system.
+
+    A locale only works once it has been compiled, and a squashfs copied out
+    of a live image usually has ``C.UTF-8`` and little else: the distribution's
+    installer is what normally generates the language chosen.  The script
+    does nothing when ``locale -a`` already lists ``$2`` (``C.UTF-8``, or a
+    system with ``locales-all``).  Otherwise it takes the locale's line from
+    ``SUPPORTED`` (``es_ES.UTF-8 UTF-8``; failing that, the line with the
+    same name without the codeset and that codeset as its charmap, which is
+    how SUPPORTED lists ``ca_ES@valencia UTF-8``), enables it in ``locale.gen`` -
+    uncommenting it, or adding it, or creating the file, so that a later
+    upgrade of ``locales``, which regenerates from that file, keeps it - and
+    runs ``locale-gen``, or ``localedef`` where there is none.
+
+    ``$3`` and ``$4`` are the name without its codeset and the codeset as
+    glibc compares them (:func:`_without_codeset`).
+
+    The locale travels as ``$1``, never inside the script text, and is only
+    ever compared as a whole string (``awk`` and ``grep -F``), so nothing in
+    it is read as a pattern.  The paths are parameters for the tests.
+    """
+    return f"""set -u
+loc=$1
+norm=$2
+present() {{ locale -a 2>/dev/null | grep -Fqx -- "$norm"; }}
+if present; then exit 0; fi
+if [ ! -f {supported} ]; then
+  echo "Nel sistema manca {supported}: il pacchetto locales non è installato."
+  exit 2
+fi
+line=$(awk -v l="$loc" -v base="$3" -v cs="$4" '
+  function n(s) {{ s = tolower(s); gsub(/[^a-z0-9]/, "", s); return s }}
+  $1 == l {{ print; found = 1; exit }}
+  cs != "" && alt == "" && $1 == base && n($2) == cs {{ alt = $0 }}
+  END {{ if (!found && alt != "") print alt }}' {supported})
+if [ -z "$line" ]; then
+  echo "La lingua $loc non è tra quelle che questo sistema sa generare."
+  exit 3
+fi
+if ! grep -Fqx -- "$line" {locale_gen} 2>/dev/null; then
+  if grep -Fqx -- "# $line" {locale_gen} 2>/dev/null; then
+    awk -v off="# $line" -v on="$line" '$0 == off {{ print on; next }} {{ print }}' \\
+      {locale_gen} > {locale_gen}.new && cat {locale_gen}.new > {locale_gen}
+    rm -f {locale_gen}.new
+  else
+    printf '%s\\n' "$line" >> {locale_gen}
+  fi
+fi
+if command -v locale-gen >/dev/null 2>&1; then
+  locale-gen
+else
+  localedef -i "$(printf '%s' "$loc" | sed 's/[.][^@]*//')" -f "${{line#* }}" "$loc"
+fi
+if ! present; then
+  echo "La lingua $loc non risulta generata."
+  exit 4
+fi
+"""
+
+
+def locale_commands(root: str, settings: UserSettings) -> list[ChrootCommand]:
+    """Commands that generate the system language in the installed system."""
+    return [
+        chroot_command(
+            root,
+            [
+                "sh", "-c", generate_locale_script(), "sh",
+                settings.locale, normalised_locale(settings.locale),
+                *_without_codeset(settings.locale),
+            ],
+        )
+    ]
+
+
 def timezone_content(settings: UserSettings) -> str:
     return settings.timezone + "\n"
 
@@ -1132,6 +1245,7 @@ class LinuxOfflineBackend:
 
         for command in user_commands(root, settings):
             self._run_command(command.argv, command.stdin)
+        self._generate_locale(root, settings, progress)
 
         progress(78, "Rimozione del livello live e rigenerazione initramfs…")
         for command in live_cleanup_commands(root, settings.username):
@@ -1145,6 +1259,27 @@ class LinuxOfflineBackend:
                 raise BackendError(f"Impossibile rimuovere {dbus_machine_id}: {exc}") from exc
 
         self._install_bootloader(root, progress)
+
+    def _generate_locale(
+        self, root: str, settings: UserSettings, progress: ProgressCallback
+    ) -> None:
+        """Generate the system language; report a failure instead of raising.
+
+        By now the drive is written and the account exists: a system that
+        starts in English is still a working drive, so a language that cannot
+        be generated is worth a warning in the log, not a failed installation.
+        """
+        progress(None, f"Generazione della lingua del sistema ({settings.locale})…")
+        try:
+            for command in locale_commands(root, settings):
+                self._run_command(command.argv, command.stdin)
+        except BackendError as exc:
+            progress(
+                None,
+                f"Attenzione: la lingua {settings.locale} non è stata generata nel sistema "
+                "installato, che partirà in inglese. Dopo il primo avvio si può rimediare con "
+                f"«sudo dpkg-reconfigure locales».\n{exc}",
+            )
 
     def _install_bootloader(self, root: str, progress: ProgressCallback) -> None:
         """Run grub-install the way this system's grub-install can be run."""

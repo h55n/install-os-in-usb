@@ -154,7 +154,10 @@ l'esito dell'installazione.
 
 - **Debian/Ubuntu** (da Linux): partizionamento GPT (ESP + root), `unsquashfs` del
   filesystem live, chroot per utente/lingua/fuso orario, rimozione del livello live,
-  initramfs generico, GRUB UEFI rimovibile.
+  initramfs generico, GRUB UEFI rimovibile. Una squashfs live ha compilato poco più
+  di `C.UTF-8`, quindi la lingua scelta viene abilitata in `/etc/locale.gen` e
+  generata con `locale-gen`; se non riesce il registro lo dice e l'installazione
+  prosegue, perché un disco che parte in inglese è comunque un disco funzionante.
 - **Windows** (da Windows): `diskpart` (GPT: ESP, MSR, NTFS), `Mount-DiskImage` e
   `DISM /Apply-Image` di un'edizione di `install.wim`/`install.esd`,
   `Windows\Panther\unattend.xml` per account e impostazioni, `DISM /Apply-Unattend`

@@ -45,6 +45,16 @@ follow-up issues it opened, fixed by
 
 ### Fixed
 
+- **Offline Debian/Ubuntu generates the language you choose**
+  ([#56](https://github.com/hackinglabs-stack/install-os-in-usb/issues/56)). It used to write it in `/etc/default/locale` and
+  nothing else, and a live image has little more than `C.UTF-8` compiled: the
+  installed system would have started with its language pointing at nothing,
+  falling back to English. The language is now enabled in `/etc/locale.gen` and
+  generated in the installed system, as the distribution's own installer does; if
+  that fails, the log says so and how to fix it after the first boot
+  (`sudo dpkg-reconfigure locales`), and the installation goes on. Checked against
+  Ubuntu 24.04's real `locale-gen`, including `ca_ES.UTF-8@valencia`, which Debian
+  and Ubuntu list without its codeset.
 - **A Windows image that is not x64 is refused before the drive is erased**
   ([#30](https://github.com/hackinglabs-stack/install-os-in-usb/issues/30)). Windows ignores, without a word, an answer file written for another
   architecture: no local account, and the internal disks of the PCs the drive is

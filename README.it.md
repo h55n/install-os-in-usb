@@ -316,11 +316,11 @@ Le issue sono scritte in inglese, ma puoi commentare e chiedere in italiano.
 
 | Conosci… | Da dove partire |
 |---|---|
-| Niente di particolare | [Registrare una GIF dimostrativa](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Provare su hardware reale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1), in ogni modalità e soprattutto offline Windows |
+| Niente di particolare | [Registrare una GIF dimostrativa](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Una nota sulla modalità VM nei due README](https://github.com/hackinglabs-stack/install-os-in-usb/issues/59) · [Provare su hardware reale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1), in ogni modalità e soprattutto offline Windows |
 | Qt / PySide6 | [Traduzioni con Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
 | Windows | La modalità offline Windows da Linux: applicare l'immagine con wimlib è facile, scrivere il BCD senza `bcdboot` è la questione aperta |
 | Pacchetti | [Un solo controllo di versione invece di quattro](https://github.com/hackinglabs-stack/install-os-in-usb/issues/39) nei workflow di confezionamento |
-| Debian / Ubuntu | [Generare nel sistema installato la lingua scelta](https://github.com/hackinglabs-stack/install-os-in-usb/issues/56) · [La modalità VM adatta il sistema alla macchina virtuale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55): la rete su un PC vero |
+| Debian / Ubuntu | [La modalità VM adatta il sistema alla macchina virtuale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55): perché la rete non funzionava su un PC vero, e che cosa farne |
 | Python, una prima patch | [Scrivere la lingua di questo computer come la scrive il modulo](https://github.com/hackinglabs-stack/install-os-in-usb/issues/57), piccola e autonoma |
 
 Ogni pull request riceve una prima risposta entro due giorni e ogni contributo unito

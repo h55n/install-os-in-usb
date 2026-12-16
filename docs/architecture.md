@@ -151,7 +151,10 @@ because a failure to tidy up must never mask the result of the installation.
 
 - **Debian/Ubuntu** (Linux hosts): GPT partitioning (ESP + root), `unsquashfs` of the
   live filesystem, chroot for user/locale/timezone, live layer removed, generic
-  initramfs, removable UEFI GRUB.
+  initramfs, removable UEFI GRUB. A live squashfs has little more than `C.UTF-8`
+  compiled, so the chosen language is enabled in `/etc/locale.gen` and generated
+  with `locale-gen`; if that fails the log says so and the installation goes on,
+  because a drive that starts in English is still a working drive.
 - **Windows** (Windows hosts): `diskpart` (GPT: ESP, MSR, NTFS), `Mount-DiskImage` and
   `DISM /Apply-Image` of one edition of `install.wim`/`install.esd`,
   `Windows\Panther\unattend.xml` for the account and settings, `DISM /Apply-Unattend`

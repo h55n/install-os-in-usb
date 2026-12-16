@@ -295,6 +295,193 @@ def test_the_desktop_groups_script_skips_absent_groups(tmp_path):
     assert log.read_text().splitlines() == ["-aG audio mario", "-aG plugdev mario"]
 
 
+# ----------------------------------------------------------------------
+# System language (#56)
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("locale", "listed"),
+    [
+        ("es_ES.UTF-8", "es_ES.utf8"),
+        ("it_IT.utf8", "it_IT.utf8"),
+        ("ca_ES.UTF-8@valencia", "ca_ES.utf8@valencia"),
+        ("sr_RS@latin", "sr_RS@latin"),
+        ("de_DE", "de_DE"),
+        ("en_US.ISO-8859-15", "en_US.iso885915"),
+        ("ja_JP.EUC-JP", "ja_JP.eucjp"),
+        ("C.UTF-8", "C.utf8"),
+    ],
+)
+def test_normalised_locale_is_the_name_locale_a_lists(locale, listed):
+    assert linux_offline.normalised_locale(locale) == listed
+
+
+def test_locale_commands_pass_the_locale_as_arguments():
+    settings = UserSettings(username="mario", locale="es_ES.UTF-8")
+    (command,) = linux_offline.locale_commands(ROOT, settings)
+    assert command.argv[:4] == ("chroot", ROOT, "sh", "-c")
+    script = command.argv[4]
+    assert "es_ES" not in script
+    assert command.argv[5:] == ("sh", "es_ES.UTF-8", "es_ES.utf8", "es_ES", "utf8")
+
+
+SUPPORTED_LINES = (
+    "es_ES.UTF-8 UTF-8\n"
+    "es_ES ISO-8859-1\n"
+    # As Debian and Ubuntu really list it: no codeset in the name.
+    "ca_ES@valencia UTF-8\n"
+    "it_IT.UTF-8 UTF-8\n"
+    "xx_XX.UTF-8 UTF-8\n"
+)
+
+
+@pytest.fixture
+def locale_system(tmp_path):
+    """A pretend Debian/Ubuntu with ``locale``, ``locale-gen`` and ``localedef`` faked.
+
+    ``locale -a`` lists the file ``generated``; the fake generators append
+    ``$GENERATES`` to it and log how they were called.
+    """
+    sh = shutil.which("sh")
+    if sh is None or os.name == "nt":
+        pytest.skip("needs a POSIX shell")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    generated = tmp_path / "generated"
+    generated.write_text("C\nC.utf8\nPOSIX\n")
+    log = tmp_path / "calls.log"
+    (bin_dir / "locale").write_text(f'#!/bin/sh\n[ "$1" = -a ] && cat {generated}\n')
+    for tool in ("locale-gen", "localedef"):
+        (bin_dir / tool).write_text(
+            f'#!/bin/sh\necho "{tool} $*" >> {log}\n'
+            f'[ -z "${{GENERATES:-}}" ] || echo "$GENERATES" >> {generated}\n'
+        )
+    for tool in ("locale", "locale-gen", "localedef"):
+        (bin_dir / tool).chmod(0o755)
+    supported = tmp_path / "SUPPORTED"
+    supported.write_text(SUPPORTED_LINES)
+    system = {
+        "sh": sh,
+        "bin": bin_dir,
+        "log": log,
+        "generated": generated,
+        "supported": supported,
+        "locale_gen": tmp_path / "locale.gen",
+    }
+
+    def run(locale, generates="", without=()):
+        for tool in without:
+            (bin_dir / tool).unlink()
+        script = linux_offline.generate_locale_script(
+            str(system["supported"]), str(system["locale_gen"])
+        )
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "GENERATES": generates}
+        return subprocess.run(
+            [
+                sh, "-c", script, "sh", locale, linux_offline.normalised_locale(locale),
+                *linux_offline._without_codeset(locale),
+            ],
+            env=env, capture_output=True, text=True, check=False,
+        )
+
+    system["run"] = run
+    return system
+
+
+def calls(system):
+    log = system["log"]
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_a_locale_already_there_is_left_alone(locale_system):
+    locale_system["locale_gen"].write_text("# es_ES.UTF-8 UTF-8\n")
+    result = locale_system["run"]("C.UTF-8")
+    assert result.returncode == 0, result.stdout
+    assert calls(locale_system) == []
+    assert locale_system["locale_gen"].read_text() == "# es_ES.UTF-8 UTF-8\n"
+
+
+def test_debian_layout_uncomments_the_line_and_runs_locale_gen(locale_system):
+    locale_gen = locale_system["locale_gen"]
+    locale_gen.write_text("# en_US.UTF-8 UTF-8\n# es_ES.UTF-8 UTF-8\n# es_ES ISO-8859-1\n")
+    result = locale_system["run"]("es_ES.UTF-8", generates="es_ES.utf8")
+    assert result.returncode == 0, result.stdout
+    # Only that line, and the rest of the file as it was.
+    assert locale_gen.read_text() == "# en_US.UTF-8 UTF-8\nes_ES.UTF-8 UTF-8\n# es_ES ISO-8859-1\n"
+    assert calls(locale_system) == ["locale-gen "]
+
+
+def test_debian_layout_appends_a_line_the_file_does_not_have(locale_system):
+    locale_gen = locale_system["locale_gen"]
+    locale_gen.write_text("# en_US.UTF-8 UTF-8\n")
+    result = locale_system["run"]("it_IT.UTF-8", generates="it_IT.utf8")
+    assert result.returncode == 0, result.stdout
+    assert locale_gen.read_text() == "# en_US.UTF-8 UTF-8\nit_IT.UTF-8 UTF-8\n"
+
+
+def test_a_missing_locale_gen_is_created_with_the_line(locale_system):
+    # Both locale-gen scripts exit doing nothing when the file is missing.
+    result = locale_system["run"]("ca_ES.UTF-8@valencia", generates="ca_ES.utf8@valencia")
+    assert result.returncode == 0, result.stdout
+    assert locale_system["locale_gen"].read_text() == "ca_ES@valencia UTF-8\n"
+    # A second run finds the line and does not write it again.
+    locale_system["generated"].write_text("C.utf8\n")
+    locale_system["run"]("ca_ES.UTF-8@valencia", generates="ca_ES.utf8@valencia")
+    assert locale_system["locale_gen"].read_text() == "ca_ES@valencia UTF-8\n"
+
+
+def test_without_locale_gen_localedef_compiles_it(locale_system):
+    result = locale_system["run"](
+        "ca_ES.UTF-8@valencia", generates="ca_ES.utf8@valencia", without=("locale-gen",)
+    )
+    assert result.returncode == 0, result.stdout
+    assert calls(locale_system) == ["localedef -i ca_ES@valencia -f UTF-8 ca_ES.UTF-8@valencia"]
+
+
+def test_a_locale_the_system_cannot_generate_is_refused_untouched(locale_system):
+    locale_gen = locale_system["locale_gen"]
+    locale_gen.write_text("# es_ES.UTF-8 UTF-8\n")
+    # "." must not act as a pattern: SUPPORTED has xx_XX.UTF-8, not xx_XXxUTF-8.
+    result = locale_system["run"]("xx_XXxUTF-8")
+    assert result.returncode == 3
+    assert "xx_XXxUTF-8" in result.stdout
+    assert locale_gen.read_text() == "# es_ES.UTF-8 UTF-8\n"
+    assert calls(locale_system) == []
+
+
+@pytest.mark.parametrize(
+    ("locale", "line"),
+    [
+        ("es_ES", "es_ES ISO-8859-1"),  # by its own name
+        ("ca_ES.utf8@valencia", "ca_ES@valencia UTF-8"),  # codeset spelled another way
+    ],
+)
+def test_the_supported_line_is_found_by_name_or_by_codeset(locale_system, locale, line):
+    result = locale_system["run"](locale, generates=linux_offline.normalised_locale(locale))
+    assert result.returncode == 0, result.stdout
+    assert locale_system["locale_gen"].read_text() == line + "\n"
+
+
+def test_a_codeset_the_name_is_not_listed_with_is_refused(locale_system):
+    # SUPPORTED has es_ES with ISO-8859-1 only, not with ISO-8859-15.
+    result = locale_system["run"]("es_ES.ISO-8859-15")
+    assert result.returncode == 3
+    assert not locale_system["locale_gen"].exists()
+
+
+def test_a_system_without_the_locales_package_says_so(locale_system):
+    locale_system["supported"].unlink()
+    result = locale_system["run"]("es_ES.UTF-8")
+    assert result.returncode == 2
+    assert "locales" in result.stdout
+
+
+def test_a_locale_still_missing_after_generation_fails(locale_system):
+    locale_system["locale_gen"].write_text("# es_ES.UTF-8 UTF-8\n")
+    result = locale_system["run"]("es_ES.UTF-8", generates="")
+    assert result.returncode == 4
+    assert calls(locale_system) == ["locale-gen "]
+
+
 def test_chroot_mounts_bind_the_pseudo_filesystems():
     mounts = chroot_mounts(ROOT)
     targets = [target for _, target, _, _ in mounts]
@@ -787,6 +974,44 @@ def test_run_configures_the_system_and_the_bootloader(orchestration):
         (stdin for command, stdin in orchestration["commands"] if "chpasswd" in command), None
     )
     assert chpasswd == "mario:segreta\n"
+
+
+def test_run_generates_the_language_after_creating_the_account(orchestration):
+    run_collecting(orchestration)
+    argv = [command for command, _ in orchestration["commands"]]
+    useradd = next(i for i, command in enumerate(argv) if "useradd" in command)
+    generate = next(
+        i for i, command in enumerate(argv)
+        if any("locale-gen" in part for part in command)
+    )
+    purge = next(
+        i for i, command in enumerate(argv) if any("apt-get purge" in part for part in command)
+    )
+    assert useradd < generate < purge
+    locale = orchestration["request"].user.locale
+    assert argv[generate][-4:-2] == (locale, linux_offline.normalised_locale(locale))
+
+
+def test_a_language_that_cannot_be_generated_is_a_warning_not_a_failure(
+    orchestration, monkeypatch
+):
+    backend = orchestration["backend"]
+    original = backend._run_command
+
+    def run_command(argv, stdin=None, forward=None):
+        if any("locale-gen" in part for part in argv):
+            raise BackendError("La lingua xx non è tra quelle che questo sistema sa generare.")
+        return original(argv, stdin, forward)
+
+    monkeypatch.setattr(backend, "_run_command", run_command)
+    code, events = run_collecting(orchestration)
+    assert code == 0
+    warnings = [text for _, text in events if text.startswith("Attenzione: la lingua")]
+    assert len(warnings) == 1
+    assert "dpkg-reconfigure locales" in warnings[0]
+    # The installation carried on to the bootloader and finished.
+    assert any("grub-install" in command for command, _ in orchestration["commands"])
+    assert max(percent for percent, _ in events if percent is not None) == 100
 
 
 def test_run_writes_an_fstab_with_uuids(orchestration):

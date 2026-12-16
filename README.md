@@ -306,11 +306,11 @@ Contributions are welcome, from a one-line fix to a whole backend.
 
 | You know… | Good place to start |
 |---|---|
-| Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — every mode, especially offline Windows |
+| Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [A note on VM mode in both READMEs](https://github.com/hackinglabs-stack/install-os-in-usb/issues/59) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — every mode, especially offline Windows |
 | Qt / PySide6 | [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
 | Windows internals | Offline Windows mode from a Linux host: applying the image with wimlib is easy, writing the BCD store without `bcdboot` is the open question |
 | Packaging | [One version check instead of four](https://github.com/hackinglabs-stack/install-os-in-usb/issues/39) across the packaging workflows |
-| Debian / Ubuntu internals | [Generate the chosen language in the installed system](https://github.com/hackinglabs-stack/install-os-in-usb/issues/56) · [VM mode tailors the system to the virtual machine](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55) — the network on a real PC |
+| Debian / Ubuntu internals | [VM mode tailors the system to the virtual machine](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55) — why the network did not work on a real PC, and what to do about it |
 | Python, a first patch | [Use the form's spelling for this computer's language](https://github.com/hackinglabs-stack/install-os-in-usb/issues/57) — small and self-contained |
 
 Every pull request gets a first answer within two days, and every merged

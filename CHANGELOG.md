@@ -10,10 +10,19 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
-Everything below comes from the review of v0.3 and v0.4: the follow-up issues it
-opened, fixed.
+Nearly everything below comes from the review of v0.3 and v0.4: seventeen of the
+follow-up issues it opened, fixed by
+[@Pietro00x](https://github.com/hackinglabs-stack/install-os-in-usb/pulls?q=author%3APietro00x) in
+[#45](https://github.com/hackinglabs-stack/install-os-in-usb/pull/45), one commit per issue.
 
 ### Changed
+
+- **The architecture tables list `core/proc.py`, and are one table each again**
+  ([#37](https://github.com/hackinglabs-stack/install-os-in-usb/issues/37)), by
+  [@Singh-Gurparas](https://github.com/Singh-Gurparas) in
+  [#53](https://github.com/hackinglabs-stack/install-os-in-usb/pull/53): a stray blank
+  line had split the module table of `docs/architecture.md` and
+  `docs/architettura.md` in two. His first contribution, through a `good first issue`.
 
 - **Offline Windows takes the languages and time zones Windows takes**
   ([#36](https://github.com/hackinglabs-stack/install-os-in-usb/issues/36)). The time zone table was 35 entries written by hand, nearly all

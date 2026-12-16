@@ -248,6 +248,12 @@ tests/                 # automated tests
 5. Close the virtual machine when the installation has finished. The drive now
    boots on other (UEFI) machines.
 
+**The installed system is set up for the virtual machine's hardware**, because the
+installer only ever sees the virtual machine: a virtio network card and a SATA disk.
+On the real PC some devices, the network especially, may need drivers or firmware
+installed afterwards ([#55](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55)). For Debian and Ubuntu, the offline mode is the
+one built for a drive that moves between PCs.
+
 **Windows 11 ISOs** need a TPM 2.0 **and Secure Boot**. When `swtpm` is installed
 (Debian/Ubuntu: `sudo apt install swtpm`) the virtual machine provides an emulated
 TPM automatically. For Secure Boot, tick **Secure Boot** in the advanced options:
@@ -352,7 +358,7 @@ Contributions are welcome, from a one-line fix to a whole backend.
 
 | You know… | Good place to start |
 |---|---|
-| Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [A note on VM mode in both READMEs](https://github.com/hackinglabs-stack/install-os-in-usb/issues/59) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — every mode, especially offline Windows |
+| Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — every mode, especially offline Windows |
 | Qt / PySide6 | [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) — the mechanism is in; first steps: [the command-line help](https://github.com/hackinglabs-stack/install-os-in-usb/issues/63) · [the window's dialogs](https://github.com/hackinglabs-stack/install-os-in-usb/issues/64) |
 | Windows internals | Offline Windows mode from a Linux host: applying the image with wimlib is easy, writing the BCD store without `bcdboot` is the open question |
 | Debian / Ubuntu internals | [VM mode tailors the system to the virtual machine](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55) — why the network did not work on a real PC, and what to do about it |

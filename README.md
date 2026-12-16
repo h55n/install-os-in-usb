@@ -31,17 +31,19 @@ starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical in
 
 Every release carries ready-made packages, so neither Python nor pip is needed.
 
-### [⬇ Download the latest version](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest)
+### [⬇ Download version 0.4.2](https://github.com/hackinglabs-stack/install-os-in-usb/releases/tag/v0.4.2)
 
-Pick the file for your system on that page. `<ver>` in the names below is the
-release version, for example `0.4.2`:
+Click the file for your system to download it; the link above is the release page,
+with the notes. All releases so far are betas published as pre-releases, which
+GitHub's "latest release" link skips, so the files are linked here directly.
+`<ver>` in the commands below is the release version, here `0.4.2`:
 
 | Package | For | File |
 |---|---|---|
-| Windows installer | Windows 10/11, 64-bit | [`install-os-in-usb-<ver>-setup.exe`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
-| Windows portable | Windows 10/11, 64-bit, nothing to install | [`install-os-in-usb-<ver>-windows-x64.zip`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
-| AppImage | 64-bit (x86_64) Linux with glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 or newer | [`install-os-in-usb-<ver>-x86_64.AppImage`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
-| Debian package | Debian 13, Ubuntu 24.10 or newer. **Not Ubuntu 24.04 LTS** — it has no PySide6 packages, so use the AppImage there | [`install-os-in-usb_<ver>_all.deb`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
+| Windows installer | Windows 10/11, 64-bit | [`install-os-in-usb-0.4.2-setup.exe`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb-0.4.2-setup.exe) |
+| Windows portable | Windows 10/11, 64-bit, nothing to install | [`install-os-in-usb-0.4.2-windows-x64.zip`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb-0.4.2-windows-x64.zip) |
+| AppImage | 64-bit (x86_64) Linux with glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 or newer | [`install-os-in-usb-0.4.2-x86_64.AppImage`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb-0.4.2-x86_64.AppImage) |
+| Debian package | Debian 13, Ubuntu 24.10 or newer. **Not Ubuntu 24.04 LTS** — it has no PySide6 packages, so use the AppImage there | [`install-os-in-usb_0.4.2_all.deb`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb_0.4.2_all.deb) |
 
 The packages contain the program, not the system tools it drives: QEMU, the UEFI
 firmware and the partitioning tools come from your system, as listed under

@@ -10,6 +10,14 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+### Fixed
+
+- **The download links in the READMEs lead to the files again.** They pointed at
+  GitHub's "latest release", which skips pre-releases, and every release of this
+  project so far is a beta published as one: the links landed on the list of
+  releases instead of a file. Each package of the current version is now linked
+  directly, and a test fails when a version bump leaves them behind.
+
 ## [0.4.2] – 2026-12-16
 
 **Beta.** The program erases the drive you point it at. Use it only with drives and

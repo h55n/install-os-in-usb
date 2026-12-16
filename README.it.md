@@ -32,17 +32,20 @@ partendo da un file ISO, da Windows 11 o da Ubuntu/Debian, con interfaccia grafi
 
 Ogni release contiene pacchetti pronti, quindi non servono né Python né pip.
 
-### [⬇ Scarica l'ultima versione](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest)
+### [⬇ Scarica la versione 0.4.2](https://github.com/hackinglabs-stack/install-os-in-usb/releases/tag/v0.4.2)
 
-Scegli da lì il file per il tuo sistema. `<ver>` nei nomi qui sotto è la versione
-della release, per esempio `0.4.2`:
+Fai clic sul file per il tuo sistema per scaricarlo; il link qui sopra porta alla
+pagina della release, con le note. Finora tutte le release sono beta pubblicate come
+pre-release, che il link «ultima release» di GitHub salta, quindi qui i file sono
+collegati direttamente. `<ver>` nei comandi qui sotto è la versione della release,
+qui `0.4.2`:
 
 | Pacchetto | Per | File |
 |---|---|---|
-| Installer per Windows | Windows 10/11, 64 bit | [`install-os-in-usb-<ver>-setup.exe`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
-| Windows portabile | Windows 10/11, 64 bit, senza installazione | [`install-os-in-usb-<ver>-windows-x64.zip`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
-| AppImage | Linux a 64 bit (x86_64) con glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 o più recenti | [`install-os-in-usb-<ver>-x86_64.AppImage`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
-| Pacchetto Debian | Debian 13, Ubuntu 24.10 o più recenti. **Non Ubuntu 24.04 LTS**: non ha i pacchetti PySide6, lì serve l'AppImage | [`install-os-in-usb_<ver>_all.deb`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest) |
+| Installer per Windows | Windows 10/11, 64 bit | [`install-os-in-usb-0.4.2-setup.exe`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb-0.4.2-setup.exe) |
+| Windows portabile | Windows 10/11, 64 bit, senza installazione | [`install-os-in-usb-0.4.2-windows-x64.zip`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb-0.4.2-windows-x64.zip) |
+| AppImage | Linux a 64 bit (x86_64) con glibc 2.34+: Ubuntu 22.04, Debian 12, Fedora 35 o più recenti | [`install-os-in-usb-0.4.2-x86_64.AppImage`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb-0.4.2-x86_64.AppImage) |
+| Pacchetto Debian | Debian 13, Ubuntu 24.10 o più recenti. **Non Ubuntu 24.04 LTS**: non ha i pacchetti PySide6, lì serve l'AppImage | [`install-os-in-usb_0.4.2_all.deb`](https://github.com/hackinglabs-stack/install-os-in-usb/releases/download/v0.4.2/install-os-in-usb_0.4.2_all.deb) |
 
 I pacchetti contengono il programma, non gli strumenti di sistema che usa: QEMU, il
 firmware UEFI e gli strumenti di partizionamento vengono dal tuo sistema, come

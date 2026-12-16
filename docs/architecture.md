@@ -210,15 +210,24 @@ to a file or a pipe they print as usual, which is how the Windows workflow reads
 **Package workflows.** Each package has its own GitHub Actions workflow, with the
 same shape:
 
-- On a pull request that touches `src/`, `packaging/`, `pyproject.toml` or the
-  workflow itself (and on demand), it builds the package and smoke-tests the
-  finished file rather than the source tree: `--version` must print the version
-  in `pyproject.toml`, and `--self-test` must exit 0 with
-  `QT_QPA_PLATFORM=offscreen`. The file is kept as a workflow artifact.
-- When a release is published, it first checks that the tag matches the package
-  version, as the PyPI workflow does, and only then attaches the file to the
-  release with `gh release upload --clobber`. Only the job that uploads gets
-  `contents: write`; everything else runs with `contents: read`.
+- On a pull request that touches what goes into that package (`src/`,
+  `pyproject.toml`, the package's own folder under `packaging/`, the files the three
+  share, and for the AppImage and the Windows package the licence texts they ship)
+  or the workflow itself, and on demand, it builds the package and smoke-tests the
+  finished file rather than the source tree: `--version` must print the version in
+  `pyproject.toml`, `--self-test` must exit 0 with `QT_QPA_PLATFORM=offscreen`, and
+  the licence texts must be inside. The file is kept as a workflow artifact.
+- When a release is published, `release-packages.yml` calls the three workflows.
+  Each first checks that the tag matches the package version, through
+  `.github/actions/package-version`, which the PyPI workflow uses too; one job then
+  attaches the files of those that succeeded with `gh release upload --clobber`.
+  That job, in that one file, is the only one with `contents: write`; everything
+  else runs with `contents: read`.
+
+`packaging/project_metadata.py` is the only place the packages read
+`pyproject.toml`: the version, the publisher and the home page come from there. A
+pre-release such as `0.5.0rc1` is packaged as `0.5.0~rc1` in the `.deb`, which dpkg
+sorts before `0.5.0`.
 
 **Bundled and not bundled.** The Windows builds and the AppImage carry their own
 Python and PySide6 (only QtCore, QtGui and QtWidgets are used at run time). The

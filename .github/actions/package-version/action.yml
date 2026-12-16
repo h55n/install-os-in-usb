@@ -1,0 +1,36 @@
+name: Read the package version
+description: >-
+  Reads the project's version from pyproject.toml and, when the workflow runs
+  for a published release, stops unless the release tag is that version.
+
+# The one place a workflow learns the version and the one place a release tag
+# is compared with it: the PyPI workflow and the three package workflows all
+# call this, where each used to carry its own copy of the same shell.
+#
+# The work is done by packaging/project_metadata.py, the reader the package
+# builds use themselves, so a workflow and the build it runs cannot hold
+# different opinions about the version or about which versions are valid. It
+# writes the output in the delimiter form: with a plain "version=..." line, a
+# version containing a line break (the file is the pull request's own) could
+# have defined further outputs.
+#
+# Before this step the job needs the repository checked out and a Python 3.11
+# or newer as "python". The event and the tag are read from the environment
+# the runner provides; nothing from the event is spliced into the script.
+
+outputs:
+  version:
+    description: The version as pyproject.toml has it, for example 0.4.0 or 0.5.0rc1.
+    value: ${{ steps.read.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      run: |
+        if [ "$GITHUB_EVENT_NAME" = release ]; then
+          python packaging/project_metadata.py --github-output --tag "$GITHUB_REF_NAME" version
+        else
+          python packaging/project_metadata.py --github-output version
+        fi

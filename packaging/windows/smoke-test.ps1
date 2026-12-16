@@ -8,6 +8,9 @@ output is redirected to a pipe here, which a windowed Python program writes
 to like any other: --version must print the version, which must also be the
 one in the version resource, and --self-test reports through its exit code.
 
+The licence texts the package owes its users must be next to the executable
+as well; a missing one fails the check like a program that does not start.
+
 The executable always asks for administrator rights, so this has to run
 elevated, as GitHub's Windows runners do; from a normal prompt Windows refuses
 to start it.
@@ -82,6 +85,30 @@ if ($info.ProductVersion -ne $Version) {
     throw "ProductVersion is '$($info.ProductVersion)', expected '$Version'"
 }
 Write-Host "ProductVersion: $($info.ProductVersion)"
+
+# GPLv3 section 4 and LGPLv3 section 4(d): whoever receives the binaries
+# receives the licences.  Checked on the unzipped portable build and on the
+# installed copy alike, because this script runs on both: the names are the
+# ones build.ps1 writes and installer.iss insists on.
+$Folder = Split-Path -Parent $Exe
+$Licences = @(
+    "LICENSE.txt",
+    "THIRD-PARTY-LICENSES.md",
+    "licenses\LGPL-3.0.txt",
+    "licenses\Unicode-3.0.txt",
+    "licenses\Python-LICENSE.txt",
+    "licenses\PyInstaller-COPYING.txt"
+)
+foreach ($name in $Licences) {
+    $path = Join-Path $Folder $name
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Licence file missing: $path"
+    }
+    if ((Get-Item -LiteralPath $path).Length -eq 0) {
+        throw "Licence file empty: $path"
+    }
+}
+Write-Host "Licence texts: $($Licences.Count) files next to the executable"
 
 $result = Invoke-Program $Exe "--version"
 Show-Output $result

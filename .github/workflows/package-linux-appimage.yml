@@ -2,17 +2,30 @@ name: Package (Linux AppImage)
 
 # The AppImage is built on every pull request that changes what goes into it,
 # so a package that no longer starts is caught before merge rather than on
-# release day. On a published release the same build is attached to it.
+# release day. On a published release, release-packages.yml calls this same
+# workflow and attaches what it built; nothing here can write to the
+# repository.
 on:
   pull_request:
+    # What goes into this package and nothing else: a change to the Windows
+    # installer or to the .deb does not rebuild the AppImage.
     paths:
       - "src/**"
-      - "packaging/**"
       - "pyproject.toml"
+      - "packaging/linux/appimage/**"
+      # The desktop entry and the AppStream metadata, shared with the .deb.
+      - "packaging/linux/*"
+      # What all three packages share: the reader of pyproject.toml and the
+      # pinned build backend.
+      - "packaging/*"
+      # Shipped inside the image.
+      - "LICENSE"
+      - "THIRD-PARTY-LICENSES.md"
+      - "licenses/**"
       - ".github/workflows/package-linux-appimage.yml"
+      - ".github/actions/package-version/**"
   workflow_dispatch:
-  release:
-    types: [published]
+  workflow_call:
 
 permissions:
   contents: read
@@ -25,32 +38,18 @@ jobs:
       version: ${{ steps.read.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      # Kept out of the build job: Ubuntu 22.04's own Python is 3.10, which
-      # has no tomllib, and setup-python would put its own lib folder on
+      # Kept out of the build job: Ubuntu 22.04's own Python is 3.10, too old
+      # for the reader, and setup-python would put its own lib folder on
       # LD_LIBRARY_PATH for the smoke test below.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      # On a release this also checks the tag against the version: an
+      # AppImage named 0.3.0 attached to the v0.4.0 release would hand people
+      # the wrong program under the right title.
       - id: read
-        run: |
-          version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      # The tag and the version in the package have to agree, as for PyPI:
-      # an AppImage named 0.3.0 attached to the v0.4.0 release would hand
-      # people the wrong program under the right title.
-      - name: Check the tag matches the package version
-        if: github.event_name == 'release'
-        env:
-          PACKAGE_VERSION: ${{ steps.read.outputs.version }}
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          echo "tag=$tag package=$PACKAGE_VERSION"
-          if [ "$tag" != "$PACKAGE_VERSION" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $PACKAGE_VERSION"
-            exit 1
-          fi
+        uses: ./.github/actions/package-version
 
   appimage:
     name: Build and smoke-test the AppImage
@@ -67,13 +66,17 @@ jobs:
 
       # The AppImage relies on the desktop's graphics libraries like any
       # other; the runner image does not ship all of those PySide6 loads.
-      - name: Install Qt runtime libraries
+      # zstd is for the build: it unpacks the archive the licence texts of
+      # the bundled Python come from. The image normally has it; asking for
+      # it by name means the build does not depend on that.
+      - name: Install Qt runtime libraries and zstd
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libegl1 libgl1 libxkbcommon0 libdbus-1-3 \
             libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
-            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+            libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            zstd
 
       - name: Build the AppImage
         run: bash packaging/linux/appimage/build-appimage.sh dist
@@ -95,30 +98,59 @@ jobs:
           "./$PACKAGE" --appimage-extract-and-run --self-test
           sudo -E "./$PACKAGE" --appimage-extract-and-run --self-test
 
+      # GPLv3 section 4 and LGPLv3 section 4(d): the image bundles Qt,
+      # PySide6, CPython and the libraries inside CPython, so it has to carry
+      # their licences. Checked in the finished file, and a missing text
+      # fails the build like a program that does not start. The names of the
+      # library licences follow upstream's (LICENSE.openssl-3.txt), hence the
+      # patterns.
+      - name: Check the licence texts are inside the AppImage
+        run: |
+          work=$(mktemp -d)
+          (cd "$work" && "$GITHUB_WORKSPACE/$PACKAGE" --appimage-extract >/dev/null)
+          doc="$work/squashfs-root/usr/share/doc/install-os-in-usb"
+          cmp LICENSE "$doc/LICENSE"
+          cmp licenses/LGPL-3.0.txt "$doc/LGPL-3.0.txt"
+          cmp licenses/Unicode-3.0.txt "$doc/Unicode-3.0.txt"
+          cmp THIRD-PARTY-LICENSES.md "$doc/THIRD-PARTY-LICENSES.md"
+          for library in cpython openssl sqlite libffi ncurses; do
+            found=$(find "$doc/python" -maxdepth 1 -type f -size +0 -name "LICENSE.$library*.txt" | head -n 1)
+            if [ -z "$found" ]; then
+              echo "::error::no licence text for $library in usr/share/doc/install-os-in-usb/python"
+              exit 1
+            fi
+            echo "$library: ${found#"$work/squashfs-root/"}"
+          done
+          echo "$(find "$doc/python" -type f | wc -l) licence files from the Python build"
+
+      # THIRD-PARTY-LICENSES.md tells whoever receives the AppImage how to
+      # replace the Qt libraries in it, which the LGPL entitles them to. This
+      # is that recipe, run on every build so it cannot stop working
+      # unnoticed: unpack, change something, repack, and the new image must
+      # carry the change and still start.
+      - name: Repack a modified AppImage, as the licence notice describes
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          work=$(mktemp -d)
+          (cd "$work" && "$GITHUB_WORKSPACE/$PACKAGE" --appimage-extract >/dev/null)
+          echo "changed before repacking" > "$work/squashfs-root/usr/share/doc/install-os-in-usb/CHANGED"
+          bash packaging/linux/appimage/build-appimage.sh --repack "$work/squashfs-root" "$work/repacked.AppImage"
+          (cd "$work" && rm -rf squashfs-root && ./repacked.AppImage --appimage-extract >/dev/null)
+          if [ "$(cat "$work/squashfs-root/usr/share/doc/install-os-in-usb/CHANGED")" != "changed before repacking" ]; then
+            echo "::error::the repacked AppImage does not carry the change made to the unpacked folder"
+            exit 1
+          fi
+          printed=$("$work/repacked.AppImage" --appimage-extract-and-run --version)
+          if [ "$printed" != "install-os-in-usb $PACKAGE_VERSION" ]; then
+            echo "::error::the repacked AppImage printed '$printed' for --version"
+            exit 1
+          fi
+          "$work/repacked.AppImage" --appimage-extract-and-run --self-test
+
+      # release-packages.yml fetches this artifact by its name.
       - uses: actions/upload-artifact@v4
         with:
           name: appimage
           path: ${{ env.PACKAGE }}
           if-no-files-found: error
-
-  release:
-    name: Attach the AppImage to the release
-    needs: appimage
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    # The only job that can write to the repository, and it runs no code
-    # from it: it just uploads the file the build job tested.
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: appimage
-          path: dist/
-
-      - name: Upload to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" dist/*.AppImage --clobber

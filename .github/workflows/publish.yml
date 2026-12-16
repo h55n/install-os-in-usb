@@ -43,18 +43,12 @@ jobs:
       # The tag and the version in the package have to agree. Publishing
       # v0.2.0 from a tree that says 0.3.0 would put the wrong thing on PyPI
       # under a name nobody can take back.
-      # Kept for when the release trigger is turned back on; harmless while the
-      # workflow is manual, because GITHUB_REF_NAME is then a branch name.
+      # Kept for when the release trigger is turned back on; while the
+      # workflow is manual the step only reads the version, because the tag
+      # is compared on a release event alone. The comparison is the one the
+      # package workflows use.
       - name: Check the tag matches the package version
-        if: github.event_name == 'release'
-        run: |
-          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          tag="${GITHUB_REF_NAME#v}"
-          echo "tag=$tag package=$package_version"
-          if [ "$tag" != "$package_version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $package_version"
-            exit 1
-          fi
+        uses: ./.github/actions/package-version
 
       - uses: actions/upload-artifact@v4
         with:

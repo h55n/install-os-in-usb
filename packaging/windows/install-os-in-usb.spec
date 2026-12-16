@@ -9,8 +9,8 @@
 # itself into %TEMP% at every start, which is slow for a Qt program and is the
 # pattern antivirus heuristics flag most.
 
+import importlib.util
 import re
-import tomllib
 from importlib.metadata import version as installed_version
 from pathlib import Path
 
@@ -29,16 +29,26 @@ HERE = Path(SPECPATH).resolve()  # noqa: F821 - defined by PyInstaller
 ROOT = HERE.parents[1]
 NAME = "install-os-in-usb"
 
-PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-VERSION = PYPROJECT["project"]["version"]
+# The version and the publisher come from pyproject.toml through the reader
+# all three packages share.  Loaded from its file: "packaging" is a folder of
+# scripts, and as a package on sys.path it would hide the library imported
+# below under the same name.
+_metadata = importlib.util.spec_from_file_location(
+    "project_metadata", ROOT / "packaging" / "project_metadata.py"
+)
+project_metadata = importlib.util.module_from_spec(_metadata)
+_metadata.loader.exec_module(project_metadata)
+PROJECT = project_metadata.load()
+VERSION = PROJECT.version
 
 # The version resource is what Windows shows in the file's properties and what
 # the release workflow checks; the frozen code reports its own __version__.
 # All three have to agree, and a stale build environment would break that.
 # Compared as versions, not strings: the wheel's metadata holds the normalized
 # spelling (0.4.0rc1 for 0.4.0-rc1).
-import install_os_in_usb  # noqa: E402
 from packaging.version import Version  # noqa: E402
+
+import install_os_in_usb  # noqa: E402
 
 if not (
     Version(installed_version(NAME)) == Version(VERSION) == Version(install_os_in_usb.__version__)
@@ -69,13 +79,13 @@ VERSION_INFO = VSVersionInfo(
                 StringTable(
                     "040904B0",
                     [
-                        StringStruct("CompanyName", "Hacking Labs APS"),
+                        StringStruct("CompanyName", PROJECT.publisher),
                         StringStruct("FileDescription", "Install OS in USB"),
                         StringStruct("FileVersion", VERSION),
                         StringStruct("InternalName", NAME),
                         StringStruct(
                             "LegalCopyright",
-                            "Copyright (C) Hacking Labs APS. License: GPL-3.0-or-later",
+                            f"Copyright (C) {PROJECT.publisher}. License: {PROJECT.license}",
                         ),
                         StringStruct("OriginalFilename", f"{NAME}.exe"),
                         StringStruct("ProductName", "Install OS in USB"),

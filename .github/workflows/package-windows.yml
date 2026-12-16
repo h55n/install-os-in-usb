@@ -3,18 +3,28 @@ name: Windows package
 # Builds the Windows installer and the portable zip, and starts the program
 # they contain before anyone downloads them: a frozen build can miss a module,
 # a Qt plugin or the icon and still pass every unit test, because the tests
-# run from the source tree.  On a published release the files are attached to
-# it, so Windows users never need Python or pip.
+# run from the source tree.  On a published release, release-packages.yml
+# calls this same workflow and attaches the files it built, so Windows users
+# never need Python or pip; nothing here can write to the repository.
 on:
   pull_request:
+    # What goes into this package and nothing else: a change to the AppImage
+    # or to the .deb does not rebuild the Windows files.
     paths:
       - "src/**"
-      - "packaging/**"
       - "pyproject.toml"
+      - "packaging/windows/**"
+      # What all three packages share: the reader of pyproject.toml and the
+      # pinned build backend.
+      - "packaging/*"
+      # Shipped next to the program.
+      - "LICENSE"
+      - "THIRD-PARTY-LICENSES.md"
+      - "licenses/**"
       - ".github/workflows/package-windows.yml"
+      - ".github/actions/package-version/**"
   workflow_dispatch:
-  release:
-    types: [published]
+  workflow_call:
 
 permissions:
   contents: read
@@ -33,46 +43,37 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: packaging/windows/requirements.txt
+          cache-dependency-path: |
+            packaging/build-requirements.txt
+            packaging/windows/requirements.txt
 
-      # Same check as publish.yml, and before the build rather than after it:
-      # a release whose tag disagrees with the package must not get files
-      # that carry a different version in their names and resources.
-      - name: Check the tag matches the package version
-        if: github.event_name == 'release'
-        shell: bash
-        run: |
-          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          tag="${GITHUB_REF_NAME#v}"
-          echo "tag=$tag package=$package_version"
-          if [ "$tag" != "$package_version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $package_version"
-            exit 1
-          fi
-
+      # On a release this also checks the tag against the version, before the
+      # build rather than after it: a release whose tag disagrees with the
+      # package must not get files that carry a different version in their
+      # names and resources.
       - name: Read the package version
         id: version
-        shell: bash
-        run: |
-          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          echo "version=$package_version" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/package-version
 
       # The runner image ships Inno Setup 6; installing it is only the
-      # fallback for an image that stops doing so.  The Chocolatey package
-      # carries the installer of exactly this version inside it.
+      # fallback for an image that stops doing so.  The compiler builds the
+      # setup program of a release, so the fallback is pinned like every
+      # other input: the script downloads one fixed version from the Inno
+      # Setup project's releases and refuses it unless its SHA-256 is the
+      # one written in the script.
       - name: Make sure Inno Setup 6 is available
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (-not (Test-Path -LiteralPath $iscc)) {
-            choco install innosetup --version 6.7.1 --yes --no-progress
-            if ($LASTEXITCODE -ne 0) { exit 1 }
+            ./packaging/windows/get-innosetup.ps1
+          } else {
+            # ISCC.exe's version resource reads 0.0.0.0, so the version that
+            # builds a release's installer is logged from Chocolatey, which
+            # put it on the image.  Only informative: its exit code must not
+            # decide the step.
+            choco list innosetup --exact
           }
           Write-Host "Inno Setup: $iscc"
-          # ISCC.exe's version resource reads 0.0.0.0, so the version that
-          # builds a release's installer is logged from Chocolatey, which
-          # installed it both on the image and in the fallback above.  Only
-          # informative: its exit code must not decide the step.
-          choco list innosetup --exact
           exit 0
 
       # The same script a developer runs locally, so CI tests the real recipe.
@@ -91,9 +92,10 @@ jobs:
           ./packaging/windows/smoke-test.ps1 -Exe (Join-Path $target 'install-os-in-usb\install-os-in-usb.exe') -Version $env:VERSION
 
       # Install silently into a folder with spaces in its name, as Program
-      # Files has, start the installed copy, then uninstall and make sure
-      # nothing is left behind.  Runners are already elevated, so neither the
-      # installer nor the program stops at a UAC prompt.
+      # Files has, start the installed copy, try to install again while it is
+      # running, then uninstall and make sure nothing is left behind.  Runners
+      # are already elevated, so neither the installer nor the program stops
+      # at a UAC prompt.
       - name: Smoke-test the installer
         timeout-minutes: 15
         env:
@@ -115,6 +117,42 @@ jobs:
 
           ./packaging/windows/smoke-test.ps1 -Exe $exe -Version $env:VERSION
 
+          # An upgrade over a running copy.  While it runs the program holds
+          # a named mutex (launcher.py), which is AppMutex in installer.iss:
+          # Setup has to find it and stop, neither closing the program, which
+          # may be writing a drive, nor failing half-way on files in use.
+          $mutexName = 'Global\InstallOsInUsb-5AAC8154-F946-467E-842C-EE9489D65EEB'
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $app = Start-Process -FilePath $exe -PassThru
+          try {
+            $held = $false
+            $deadline = (Get-Date).AddSeconds(60)
+            while (-not $held -and -not $app.HasExited -and (Get-Date) -lt $deadline) {
+              $mutex = $null
+              $held = [System.Threading.Mutex]::TryOpenExisting($mutexName, [ref]$mutex)
+              if ($mutex) { $mutex.Dispose() }
+              if (-not $held) { Start-Sleep -Milliseconds 500 }
+            }
+            if (-not $held) { throw "The running program does not hold the mutex Setup looks for" }
+            $p = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$dir`"")
+            if ($p.ExitCode -eq 0) { throw "Setup installed over a running copy of the program" }
+            if ($app.HasExited) { throw "Setup closed the running program" }
+            Write-Host "Setup refused to install over the running program (exit code $($p.ExitCode))"
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+            $app.WaitForExit()
+          }
+          # The uninstaller looks for the same mutex, so the program has to
+          # be gone before it starts.
+          $deadline = (Get-Date).AddSeconds(30)
+          do {
+            $mutex = $null
+            $held = [System.Threading.Mutex]::TryOpenExisting($mutexName, [ref]$mutex)
+            if ($mutex) { $mutex.Dispose() }
+            if ($held) { Start-Sleep -Milliseconds 500 }
+          } while ($held -and (Get-Date) -lt $deadline)
+
           $p = Start-Process -FilePath (Join-Path $dir 'unins000.exe') -Wait -PassThru -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
           if ($p.ExitCode -ne 0) { throw "Uninstall exited with code $($p.ExitCode)" }
@@ -126,6 +164,7 @@ jobs:
           if (Test-Path -LiteralPath $shortcut) { throw "Uninstall left $shortcut behind" }
           Write-Host "Installer smoke test passed"
 
+      # release-packages.yml fetches this artifact by its name.
       - uses: actions/upload-artifact@v4
         with:
           name: windows-package
@@ -133,24 +172,3 @@ jobs:
             dist/install-os-in-usb-${{ steps.version.outputs.version }}-setup.exe
             dist/install-os-in-usb-${{ steps.version.outputs.version }}-windows-x64.zip
           if-no-files-found: error
-
-  attach:
-    name: Attach to the release
-    needs: build
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    permissions:
-      # The only job that writes to the repository, and only to add the
-      # release files; the build itself never holds this permission.
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-package
-          path: dist
-      # --clobber: re-running the workflow on the same release replaces the
-      # files instead of failing because they already exist.
-      - name: Upload the files to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"

@@ -11,9 +11,10 @@ freezes the program with PyInstaller and writes into dist\:
     install-os-in-usb-<version>-windows-x64.zip   the same folder, zipped (portable)
     install-os-in-usb-<version>-setup.exe         the installer
 
-The installer needs Inno Setup 6 (ISCC.exe), looked for on PATH and in the
-usual install folders.  The CI workflow .github/workflows/package-windows.yml
-runs this same script.
+The installer needs Inno Setup 6.3 or newer (ISCC.exe), looked for on PATH and
+in the usual install folders; get-innosetup.ps1, next to this script, fetches
+the version the releases are built with.  The CI workflow
+.github/workflows/package-windows.yml runs this same script.
 
 .PARAMETER Python
 The Python (3.11 or newer) the build environment is created from.  Use a
@@ -93,29 +94,40 @@ $Iscc = $null
 if (-not $SkipInstaller) {
     $Iscc = Find-Iscc
     if (-not $Iscc) {
-        throw ("Inno Setup 6 not found: ISCC.exe is neither on PATH nor in " +
-            "'Program Files (x86)\Inno Setup 6'.  Install it from " +
-            "https://jrsoftware.org/isdl.php, or pass -SkipInstaller to build " +
-            "only the program folder and the zip.")
+        throw ("Inno Setup not found: ISCC.exe is neither on PATH nor in " +
+            "'Program Files (x86)\Inno Setup 6'.  Install version 6.3 or newer " +
+            "from https://jrsoftware.org/isdl.php, or run " +
+            "packaging\windows\get-innosetup.ps1, which fetches the version the " +
+            "releases are built with; or pass -SkipInstaller to build only the " +
+            "program folder and the zip.")
     }
     Write-Host "Inno Setup: $Iscc"
 }
 
-$Version = Invoke-Tool "Reading the version from pyproject.toml (needs Python 3.11 or newer)" {
-    & $Python -I -c "import sys, tomllib; print(tomllib.load(open(sys.argv[1], 'rb'))['project']['version'])" (Join-Path $Root "pyproject.toml")
+# The version and the project's address, from the one place all three
+# packages read pyproject.toml through; it also refuses a version that cannot
+# be packaged.
+$Metadata = Join-Path $Root "packaging\project_metadata.py"
+$Fields = @(Invoke-Tool "Reading the version from pyproject.toml (needs Python 3.11 or newer)" {
+    & $Python -I $Metadata version homepage
+})
+if ($Fields.Count -ne 2) {
+    throw "project_metadata.py printed $($Fields.Count) lines, expected the version and the homepage"
 }
-if (-not $Version) {
-    throw "No version found in pyproject.toml"
-}
-$Version = ([string]$Version).Trim()
+$Version = ([string]$Fields[0]).Trim()
+$Homepage = ([string]$Fields[1]).Trim()
 Write-Host "Building $Name $Version"
 
 Invoke-Tool "Creating the build environment" {
     & $Python -m venv --clear $Venv
 }
+# Two files, one resolution: build-requirements.txt holds the setuptools every
+# package builds the wheel with, requirements.txt what only this one needs.
 Invoke-Tool "Installing the pinned build tools" {
     & $VenvPython -m pip install --disable-pip-version-check --no-input `
-        --require-hashes --only-binary ":all:" -r (Join-Path $Here "requirements.txt")
+        --require-hashes --only-binary ":all:" `
+        -r (Join-Path $Root "packaging\build-requirements.txt") `
+        -r (Join-Path $Here "requirements.txt")
 }
 
 # setuptools builds in the source tree; a build\lib left over from an older
@@ -129,9 +141,7 @@ Invoke-Tool "Building the project wheel" {
     & $VenvPython -m pip wheel --disable-pip-version-check --no-input --no-deps `
         --no-build-isolation --wheel-dir $WheelDir $Root
 }
-# The folder was emptied above, so the one wheel in it is this build's.  (Its
-# name carries the normalized version, which may be spelled differently from
-# pyproject.toml's, e.g. 0.4.0rc1 for 0.4.0-rc1; the spec compares the two.)
+# The folder was emptied above, so the one wheel in it is this build's.
 $Wheel = @(Get-ChildItem -LiteralPath $WheelDir -Filter "install_os_in_usb-*.whl")
 if ($Wheel.Count -ne 1) {
     throw "Expected one install_os_in_usb wheel in $WheelDir, found $($Wheel.Count)"
@@ -172,8 +182,8 @@ Write-Host "Checked: $Exe (version $Version, requireAdministrator)"
 
 # GPLv3 section 4 and LGPLv3 section 4(d): the licences have to reach whoever
 # receives the binaries.  This is what puts them in the portable zip, which is
-# just this folder; the installer lists them in [Files] of its own accord, so
-# that building it straight from ISCC carries them too.
+# just this folder, and in the installer, which packs this folder and refuses
+# to compile when one of them is missing from it.
 Invoke-Tool "Copying the licence texts" {
     Copy-Item -LiteralPath (Join-Path $Root "LICENSE") `
         -Destination (Join-Path $AppDir "LICENSE.txt") -Force
@@ -183,7 +193,38 @@ Invoke-Tool "Copying the licence texts" {
     New-Item -ItemType Directory -Path $LicenceDir -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $Root "licenses\LGPL-3.0.txt") `
         -Destination $LicenceDir -Force
+    # The time zone table inside the program is Unicode CLDR data.
+    Copy-Item -LiteralPath (Join-Path $Root "licenses\Unicode-3.0.txt") `
+        -Destination $LicenceDir -Force
 }
+
+# The folder holds CPython as well: python3xx.dll, the standard library in
+# base_library.zip, the extension modules, and what CPython's Windows build
+# links (OpenSSL, libffi, bzip2, the Microsoft C runtime).  Their terms are
+# the LICENSE.txt at the root of every Windows installation of Python.  It is
+# copied from the interpreter that was just frozen, not kept in the
+# repository: the text changes with the Python version, and the copy that
+# ships has to be the one that belongs to the files that ship.
+$BasePrefix = Invoke-Tool "Locating the Python that was frozen" {
+    & $VenvPython -I -c "import sys; print(sys.base_prefix)"
+}
+$PythonLicence = Join-Path ([string]$BasePrefix).Trim() "LICENSE.txt"
+if (-not (Test-Path -LiteralPath $PythonLicence -PathType Leaf)) {
+    throw ("$PythonLicence not found: the package bundles this Python and must " +
+        "carry its licence.  Build with a regular CPython for Windows " +
+        "(python.org, actions/setup-python), which has LICENSE.txt in its folder.")
+}
+Copy-Item -LiteralPath $PythonLicence `
+    -Destination (Join-Path $AppDir "licenses\Python-LICENSE.txt") -Force
+
+# PyInstaller's bootloader and run-time hooks are inside the executable.  Its
+# licence allows that for a program under any licence; the text comes from the
+# PyInstaller that did the freezing, for the same reason as Python's.
+$PyInstallerLicence = Invoke-Tool "Locating PyInstaller's licence" {
+    & $VenvPython -I -c "from importlib.metadata import files; print(next(f.locate() for f in files('pyinstaller') if f.name == 'COPYING.txt'))"
+}
+Copy-Item -LiteralPath ([string]$PyInstallerLicence).Trim() `
+    -Destination (Join-Path $AppDir "licenses\PyInstaller-COPYING.txt") -Force
 
 $Zip = Join-Path $Dist "$Name-$Version-windows-x64.zip"
 if (Test-Path -LiteralPath $Zip) {
@@ -203,7 +244,8 @@ if (-not $SkipInstaller) {
         Remove-Item -LiteralPath $Setup -Force
     }
     Invoke-Tool "Building the installer with Inno Setup" {
-        & $Iscc /Qp "/DAppDir=$AppDir" "/DOutDir=$Dist" (Join-Path $Here "installer.iss")
+        & $Iscc /Qp "/DAppDir=$AppDir" "/DOutDir=$Dist" "/DAppURL=$Homepage" `
+            (Join-Path $Here "installer.iss")
     }
     if (-not (Test-Path -LiteralPath $Setup)) {
         throw "Inno Setup did not produce $Setup"

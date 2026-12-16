@@ -12,11 +12,13 @@
 # Python and copy the names, versions and sha256 hashes it prints:
 #
 #   python -m pip install --dry-run --ignore-installed --only-binary :all: --report report.json \
-#       "pyinstaller==6.22.3" "PySide6-Essentials==6.12.1" "setuptools==84.2.1"
+#       "pyinstaller==6.22.3" "PySide6-Essentials==6.12.1"
 #   python -c "import json; [print(i['metadata']['name'], i['metadata']['version'], i['download_info']['archive_info']['hashes']['sha256']) for i in json.load(open('report.json'))['install']]"
 #
-# setuptools is listed by name because it also builds the project wheel
-# (build.ps1 uses --no-build-isolation so that build is pinned too).
+# setuptools, which PyInstaller needs and which also builds the project wheel,
+# is not here: it is pinned once for all three packages in
+# ../build-requirements.txt, and build.ps1 installs both files together. Leave
+# it out of what the command above prints.
 
 altgraph==0.17.5 \
     --hash=sha256:f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597
@@ -32,7 +34,5 @@ PySide6-Essentials==6.12.1 \
     --hash=sha256:b5b31abbf2d5c64e8b756d81b198744ef62b0a3c47f0e33ca87523fdd369a9ea
 pywin32-ctypes==0.2.3 \
     --hash=sha256:8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8
-setuptools==84.2.1 \
-    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
 shiboken6==6.12.1 \
     --hash=sha256:2f1946526681a6b18c5cb9bc3dd40c30d1eb1e074d5ae092ab05ecdd9b50b8ff

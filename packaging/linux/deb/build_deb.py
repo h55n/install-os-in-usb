@@ -8,10 +8,13 @@ The package carries the modules from the project's wheel, so exactly the files
 PyPI gets (the code and the icon declared as package data), under
 ``/usr/lib/python3/dist-packages``; a launcher in ``/usr/bin``; the desktop
 entry, AppStream metadata and icons from ``packaging/linux``; and the Debian
-copyright file and changelog.
+copyright file and changelog.  The version, the maintainer and the homepage
+come from ``pyproject.toml`` through ``packaging/project_metadata.py``.
 
-Without ``--wheel`` the wheel is built first with ``pip wheel``; pass one to
-build on a machine whose Python has no pip.  Neither debhelper nor root is
+Without ``--wheel`` the wheel is built first with ``pip wheel`` and the
+setuptools that is installed, so nothing is downloaded: the workflow installs
+the one pinned in ``packaging/build-requirements.txt``.  Pass a wheel to build
+on a machine whose Python has no pip.  Neither debhelper nor root is
 needed: ``dpkg-deb --root-owner-group`` records every file as owned by root,
 and the modes are set here rather than inherited, so the result does not
 depend on the umask or on the file system the checkout lives on.
@@ -19,6 +22,10 @@ depend on the umask or on the file system the checkout lives on.
 The dependencies are Debian 13 and Ubuntu 26.04 LTS package names; Ubuntu
 24.04 has no PySide6 packages (see ``control.in``).  ``SOURCE_DATE_EPOCH``, when
 set, dates the changelog entry and every file in the package.
+
+A pre-release is packaged too, under the version Debian writes for it:
+``0.5.0rc1`` in ``pyproject.toml`` becomes ``0.5.0~rc1`` in the package and in
+the file name (see ``debian_version`` in ``project_metadata.py``).
 """
 
 from __future__ import annotations
@@ -28,6 +35,7 @@ import datetime
 import email.utils
 import gzip
 import hashlib
+import importlib.util
 import io
 import os
 import re
@@ -36,7 +44,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 import zipfile
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
@@ -47,8 +54,6 @@ LINUX = ROOT / "packaging" / "linux"
 
 PACKAGE = "install-os-in-usb"
 MODULE = "install_os_in_usb"
-MAINTAINER = "Hacking Labs APS <info@hackinglabs.it>"
-HOMEPAGE = "https://github.com/hackinglabs-stack/install-os-in-usb"
 
 SITE_PACKAGES = "usr/lib/python3/dist-packages"
 DOC_DIR = f"usr/share/doc/{PACKAGE}"
@@ -77,17 +82,20 @@ class BuildError(Exception):
     """A problem that stops the build, reported in one line."""
 
 
-def read_version() -> str:
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    version = data["project"]["version"]
-    # dpkg sorts 0.4.0rc1 after 0.4.0 (Debian writes it 0.4.0~rc1), so a
-    # packaged pre-release would block the upgrade to the final version.
-    if not re.fullmatch(r"\d+(\.\d+)*", version):
-        raise BuildError(
-            f"version {version}: only final versions such as 0.4.0 are packaged, "
-            "because dpkg would sort a pre-release after its final version"
-        )
-    return version
+def load_project_metadata():
+    """``packaging/project_metadata.py``, the one reader of pyproject.toml.
+
+    Loaded from its file: ``packaging`` is a folder of scripts, and putting it
+    on ``sys.path`` as a package would hide the PyPI library of that name.
+    """
+    path = ROOT / "packaging" / "project_metadata.py"
+    spec = importlib.util.spec_from_file_location("project_metadata", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+project_metadata = load_project_metadata()
 
 
 def read_text(path: Path) -> str:
@@ -105,7 +113,16 @@ def build_wheel(work: Path) -> Path:
     Not in the checkout itself: setuptools never empties ``build/lib``, so a
     module deleted from ``src`` since an earlier build would still end up in
     the wheel, and from there in the package.
+
+    With the setuptools of this Python rather than pip's build isolation,
+    which would fetch the newest one from PyPI for every build.
     """
+    if importlib.util.find_spec("setuptools") is None:
+        raise BuildError(
+            "setuptools is not installed: run "
+            f"'{sys.executable} -m pip install --require-hashes -r "
+            "packaging/build-requirements.txt', or pass --wheel"
+        )
     source = work / "source"
     for name in WHEEL_SOURCES:
         if (ROOT / name).is_dir():
@@ -116,7 +133,17 @@ def build_wheel(work: Path) -> Path:
             shutil.copy2(ROOT / name, source / name)
     into = work / "wheel"
     subprocess.run(
-        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(into), str(source)],
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--no-build-isolation",
+            "--wheel-dir",
+            str(into),
+            str(source),
+        ],
         check=True,
     )
     wheels = sorted(into.glob(f"{MODULE}-*.whl"))
@@ -173,7 +200,8 @@ def check_metainfo(path: Path, version: str) -> None:
     """Refuse AppStream metadata whose newest release is not this version.
 
     Software centres show that entry as the installed version, and the file
-    lists its releases by hand.
+    lists its releases by hand.  ``version`` is the Debian spelling: AppStream
+    orders versions as dpkg does, so a pre-release is ``0.5.0~rc1`` there too.
     """
     release = ElementTree.parse(path).getroot().find("releases/release")
     newest = None if release is None else release.get("version")
@@ -187,7 +215,7 @@ def write(stage: Path, relative: str, content: bytes | str) -> None:
     target.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
 
 
-def changelog(version: str, when: datetime.datetime) -> bytes:
+def changelog(project, when: datetime.datetime) -> bytes:
     """A one-entry Debian changelog, compressed as lintian expects.
 
     The version carries no Debian revision (the file is named
@@ -197,13 +225,14 @@ def changelog(version: str, when: datetime.datetime) -> bytes:
     dh_compress does.  ``GzipFile`` rather than ``gzip.compress``, whose
     header changes between Python versions.
     """
+    version = project.debian_version
     text = (
         f"{PACKAGE} ({version}) unstable; urgency=medium\n"
         "\n"
         f"  * Release {version}. The changes are listed in CHANGELOG.md at\n"
-        f"    {HOMEPAGE}\n"
+        f"    {project.homepage}\n"
         "\n"
-        f" -- {MAINTAINER}  {email.utils.format_datetime(when)}\n"
+        f" -- {project.maintainer}  {email.utils.format_datetime(when)}\n"
     )
     buffer = io.BytesIO()
     with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, compresslevel=9, mtime=0) as out:
@@ -229,15 +258,22 @@ def md5sums(stage: Path) -> str:
     return "".join(lines)
 
 
-def render_control(template: str, values: dict[str, str]) -> str:
-    """DEBIAN/control from control.in: comments dropped, placeholders filled,
-    folded relationship fields joined on one line."""
-    text = "\n".join(line for line in template.splitlines() if not line.startswith("#"))
+def fill(name: str, template: str, values: dict[str, str]) -> str:
+    """A template with its ``@NAME@`` placeholders replaced."""
+    text = template
     for key, value in values.items():
         text = text.replace(f"@{key}@", value)
     leftover = re.search(r"@[A-Z_]+@", text)
     if leftover:
-        raise BuildError(f"control.in: no value for {leftover.group(0)}")
+        raise BuildError(f"{name}: no value for {leftover.group(0)}")
+    return text
+
+
+def render_control(template: str, values: dict[str, str]) -> str:
+    """DEBIAN/control from control.in: comments dropped, placeholders filled,
+    folded relationship fields joined on one line."""
+    text = "\n".join(line for line in template.splitlines() if not line.startswith("#"))
+    text = fill("control.in", text, values)
 
     fields: list[list[str]] = []
     for line in text.splitlines():
@@ -270,10 +306,23 @@ def normalise(stage: Path, epoch: int) -> None:
         os.utime(path, (epoch, epoch))
 
 
-def build(wheel: Path | None, output: Path) -> Path:
+def build(wheel: Path | None, output: Path, project=None) -> Path:
     if shutil.which("dpkg-deb") is None:
         raise BuildError("dpkg-deb not found: build the package on Debian or Ubuntu")
-    version = read_version()
+    if project is None:
+        project = project_metadata.load()
+    # The wheel and the program carry the Python spelling; everything dpkg and
+    # AppStream read carries the Debian one.  They differ for a pre-release only.
+    version = project.version
+    package_version = project.debian_version
+    # Who maintains the package and where it lives, for the control and
+    # copyright files: pyproject.toml's authors and urls.
+    values = {
+        "VERSION": package_version,
+        "MAINTAINER": project.maintainer,
+        "PUBLISHER": project.publisher,
+        "HOMEPAGE": project.homepage,
+    }
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH") or time.time())
     when = datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC)
 
@@ -287,7 +336,7 @@ def build(wheel: Path | None, output: Path) -> Path:
         unpack_modules(wheel, stage / SITE_PACKAGES)
         resources = stage / SITE_PACKAGES / MODULE / "resources"
         app_id = read_app_id(resources.parent)
-        check_metainfo(LINUX / f"{app_id}.metainfo.xml", version)
+        check_metainfo(LINUX / f"{app_id}.metainfo.xml", package_version)
 
         write(stage, f"usr/bin/{PACKAGE}", read_text(HERE / PACKAGE))
         write(
@@ -310,12 +359,13 @@ def build(wheel: Path | None, output: Path) -> Path:
             f"{ICON_DIR}/scalable/apps/{app_id}.svg",
             (resources / "icon.svg").read_bytes(),
         )
-        write(stage, f"{DOC_DIR}/copyright", read_text(HERE / "copyright"))
-        write(stage, f"{DOC_DIR}/changelog.gz", changelog(version, when))
+        copyright_text = fill("copyright.in", read_text(HERE / "copyright.in"), values)
+        write(stage, f"{DOC_DIR}/copyright", copyright_text)
+        write(stage, f"{DOC_DIR}/changelog.gz", changelog(project, when))
 
         control = render_control(
             read_text(HERE / "control.in"),
-            {"VERSION": version, "INSTALLED_SIZE": str(installed_size(stage))},
+            {**values, "INSTALLED_SIZE": str(installed_size(stage))},
         )
         write(stage, "DEBIAN/control", control)
         write(stage, "DEBIAN/md5sums", md5sums(stage))
@@ -324,7 +374,7 @@ def build(wheel: Path | None, output: Path) -> Path:
         normalise(stage, epoch)
 
         output.mkdir(parents=True, exist_ok=True)
-        deb = output / f"{PACKAGE}_{version}_all.deb"
+        deb = output / f"{PACKAGE}_{package_version}_all.deb"
         # xz rather than the zstd Ubuntu's dpkg-deb picks by default, which
         # older Debian tools cannot read.
         subprocess.run(
@@ -346,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         deb = build(args.wheel.resolve() if args.wheel else None, args.output.resolve())
-    except (BuildError, subprocess.CalledProcessError) as error:
+    except (BuildError, project_metadata.MetadataError, subprocess.CalledProcessError) as error:
         print(f"build_deb: {error}", file=sys.stderr)
         return 1
     print(deb)

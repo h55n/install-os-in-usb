@@ -33,5 +33,6 @@ jobs:
             libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
 
       - run: pip install -e ".[dev]"
-      - run: ruff check src tests
+      # packaging/ too: the scripts there build what people download.
+      - run: ruff check src tests packaging
       - run: pytest -q

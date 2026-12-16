@@ -217,15 +217,25 @@ Windows legge `--version`. In ogni caso il risultato è nel codice di uscita.
 **I workflow dei pacchetti.** Ogni pacchetto ha il suo workflow di GitHub Actions,
 con la stessa forma:
 
-- In una pull request che tocca `src/`, `packaging/`, `pyproject.toml` o il
-  workflow stesso (e su richiesta), costruisce il pacchetto e prova il file finito
-  invece dei sorgenti: `--version` deve stampare la versione di `pyproject.toml` e
-  `--self-test` deve uscire con 0 con `QT_QPA_PLATFORM=offscreen`. Il file resta
-  disponibile come artifact del workflow.
-- Quando viene pubblicata una release, controlla prima che il tag corrisponda alla
-  versione del pacchetto, come fa il workflow di PyPI, e solo dopo allega il file
-  alla release con `gh release upload --clobber`. Solo il job che carica il file
-  riceve `contents: write`; tutto il resto gira con `contents: read`.
+- In una pull request che tocca ciò che finisce in quel pacchetto (`src/`,
+  `pyproject.toml`, la cartella del pacchetto sotto `packaging/`, i file che i tre
+  hanno in comune e, per l'AppImage e il pacchetto Windows, i testi delle licenze
+  che contengono) o il workflow stesso, e su richiesta, costruisce il pacchetto e
+  prova il file finito invece dei sorgenti: `--version` deve stampare la versione
+  di `pyproject.toml`, `--self-test` deve uscire con 0 con
+  `QT_QPA_PLATFORM=offscreen` e i testi delle licenze devono essere nel pacchetto.
+  Il file resta disponibile come artifact del workflow.
+- Quando viene pubblicata una release, `release-packages.yml` richiama i tre
+  workflow. Ognuno controlla prima che il tag corrisponda alla versione del
+  pacchetto, tramite `.github/actions/package-version`, che usa anche il workflow
+  di PyPI; poi un solo job allega i file di quelli riusciti con
+  `gh release upload --clobber`. Quel job, in quell'unico file, è il solo ad avere
+  `contents: write`; tutto il resto gira con `contents: read`.
+
+`packaging/project_metadata.py` è l'unico punto in cui i pacchetti leggono
+`pyproject.toml`: la versione, l'editore e l'indirizzo del progetto vengono da lì.
+Una versione preliminare come `0.5.0rc1` diventa `0.5.0~rc1` nel `.deb`, che dpkg
+ordina prima di `0.5.0`.
 
 **Cosa è incluso e cosa no.** Le build per Windows e l'AppImage contengono un loro
 Python e PySide6 (a run time si usano solo QtCore, QtGui e QtWidgets). Il `.deb` è

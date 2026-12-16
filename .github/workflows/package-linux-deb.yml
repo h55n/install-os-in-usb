@@ -1,20 +1,37 @@
 name: Linux .deb package
 
-# Builds install-os-in-usb_<version>_all.deb, checks it with lintian, installs
-# it on every distribution it targets and runs the installed program there.
+# Builds install-os-in-usb_<version>_all.deb, checks it with lintian and its
+# AppStream metadata with appstreamcli, installs it on every distribution it
+# targets and runs the installed program there.
 # The unit tests run from the source tree, so they cannot see a module, a
 # dependency or a file the package forgot; only the installed package can.
 on:
   pull_request:
+    # What goes into this package and nothing else: a change to the AppImage
+    # or to the Windows installer does not rebuild the .deb. The licence
+    # texts are not listed, the package refers to /usr/share/common-licenses.
     paths:
       - "src/**"
-      - "packaging/**"
       - "pyproject.toml"
+      - "packaging/linux/deb/**"
+      # The desktop entry and the AppStream metadata, shared with the
+      # AppImage.
+      - "packaging/linux/*"
+      # What all three packages share: the reader of pyproject.toml and the
+      # pinned build backend.
+      - "packaging/*"
       - ".github/workflows/package-linux-deb.yml"
+      - ".github/actions/package-version/**"
   workflow_dispatch:
-  # A published release gets the tested package attached to it.
-  release:
-    types: [published]
+  # A published release gets the tested package attached to it:
+  # release-packages.yml calls this workflow and uploads what it built. That
+  # includes the releases GitHub marks as pre-releases: this project
+  # publishes its betas that way under a final version number (v0.2.0,
+  # v0.4.0), so skipping them would leave every release so far without a
+  # .deb. A version that really is a pre-release (0.5.0rc1) is built as
+  # 0.5.0~rc1, which dpkg sorts before 0.5.0: see debian_version in
+  # packaging/project_metadata.py.
+  workflow_call:
 
 permissions:
   contents: read
@@ -35,24 +52,20 @@ jobs:
         with:
           python-version: "3.12"
 
+      # On a release this also checks the tag against the version: a v0.4.0
+      # release must not get a .deb that calls itself 0.3.0, or the other way
+      # round.
       - name: Read the package version
         id: version
-        run: |
-          version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/package-version
 
-      # The same check as publish.yml: a v0.4.0 release must not get a .deb
-      # that calls itself 0.3.0, or the other way round.
-      - name: Check the tag matches the package version
-        if: github.event_name == 'release'
-        run: |
-          package_version=$(python -c "import tomllib,pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text())['project']['version'])")
-          tag="${GITHUB_REF_NAME#v}"
-          echo "tag=$tag package=$package_version"
-          if [ "$tag" != "$package_version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match the package version $package_version"
-            exit 1
-          fi
+      # build_deb.py builds the wheel with the setuptools it finds, so that
+      # one is installed from the pinned file first; pip would otherwise fetch
+      # the newest release into the package at every build.
+      - name: Install the pinned build backend
+        run: >-
+          python -m pip install --disable-pip-version-check --only-binary :all:
+          --require-hashes -r packaging/build-requirements.txt
 
       # The commit date rather than the build time dates the changelog entry
       # and the files, so two builds of the same commit carry the same dates.
@@ -67,6 +80,7 @@ jobs:
           dpkg-deb --info dist/*.deb
           dpkg-deb --contents dist/*.deb
 
+      # release-packages.yml fetches this artifact by its name.
       - uses: actions/upload-artifact@v4
         with:
           name: deb
@@ -74,10 +88,11 @@ jobs:
           if-no-files-found: error
 
   lintian:
-    name: Lintian
+    name: Lintian and AppStream
     needs: build
     runs-on: ubuntu-24.04
-    # Debian's own lintian, from the Debian release the package targets.
+    # Debian's own lintian and AppStream, from the Debian release the package
+    # targets.
     container: debian:trixie
     steps:
       - uses: actions/download-artifact@v4
@@ -85,32 +100,59 @@ jobs:
           name: deb
           path: dist
 
-      - name: Install lintian
+      # lintian happens to pull appstream in; it is asked for by name so the
+      # second check below does not depend on that.
+      - name: Install lintian and appstreamcli
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends lintian
+          apt-get install -y --no-install-recommends lintian appstream
 
       # Errors fail the job. Warnings do not, but they are listed in the job
       # summary and as annotations, so they stay in sight.
+      #
+      # The report quotes file names and field values out of the package, and
+      # on a pull request the package is whatever the pull request builds. So
+      # the report is handled as text from a stranger everywhere it goes:
+      # - control characters are dropped before anything else reads it;
+      # - it is printed between stop-commands markers, so a line that starts
+      #   with "::" is shown and not obeyed as a workflow command;
+      # - in the summary every line is indented, which Markdown shows as code
+      #   and which no line can end, unlike a fence of backquotes;
+      # - an annotation carries one line with its "%" escaped, since %0A in
+      #   a command's text would be read as a line break.
       - name: Run lintian
         run: |
           status=0
-          lintian --display-info --fail-on error dist/*.deb > lintian.txt 2>&1 || status=$?
+          lintian --display-info --fail-on error dist/*.deb > lintian.raw 2>&1 || status=$?
+          tr -d '\000-\010\013-\037\177' < lintian.raw > lintian.txt
+          marker=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$marker"
           cat lintian.txt
+          echo "::$marker::"
           {
             echo "### lintian"
-            echo '```'
-            cat lintian.txt
-            echo '```'
+            echo
+            sed 's/^/    /' lintian.txt
           } >> "$GITHUB_STEP_SUMMARY"
           grep -E '^(E|W): ' lintian.txt | while IFS= read -r line; do
             case "$line" in
               E:*) level=error ;;
               *) level=warning ;;
             esac
-            echo "::$level title=lintian::$line"
+            echo "::$level title=lintian::${line//\%/%25}"
           done || true
           exit "$status"
+
+      # The same metainfo file goes into the AppImage, which is packed with
+      # --no-appstream because appimagetool only looks for the file's old
+      # name. This is therefore the one place it is validated, and on the
+      # tree the package installs, so the desktop entry and the icon it
+      # refers to are checked along with it. --no-net: the screenshot URLs
+      # are not fetched, a network hiccup must not fail the package.
+      - name: Validate the AppStream metadata
+        run: |
+          dpkg-deb -x dist/install-os-in-usb_*_all.deb root
+          appstreamcli validate-tree --no-net root
 
   install:
     name: Install and run on ${{ matrix.image }}
@@ -133,11 +175,13 @@ jobs:
           path: dist
 
       # A clean container and no recommended packages: if the program starts
-      # here, the Depends field alone is enough to run it.
+      # here, the Depends field alone is enough to run it. The file is taken
+      # by pattern because its name carries the Debian spelling of the
+      # version, which differs from $VERSION for a pre-release (0.5.0~rc1).
       - name: Install the package
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends "./dist/install-os-in-usb_${VERSION}_all.deb"
+          apt-get install -y --no-install-recommends ./dist/install-os-in-usb_*_all.deb
           dpkg -L install-os-in-usb > installed-files.txt
 
       # First, before the program runs: as root it would write the caches
@@ -226,24 +270,3 @@ jobs:
             exit 1
           fi
           echo "nothing left behind"
-
-  attach:
-    name: Attach to the release
-    needs: [build, lintian, install]
-    if: github.event_name == 'release'
-    runs-on: ubuntu-24.04
-    permissions:
-      # The only job that writes: it adds a file to the release.
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: deb
-          path: dist
-
-      - name: Upload the .deb to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: gh release upload "$GITHUB_REF_NAME" "dist/install-os-in-usb_${VERSION}_all.deb" --clobber

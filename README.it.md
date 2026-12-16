@@ -53,6 +53,13 @@ elencato nei [Requisiti](#requisiti).
   estrarre dove vuoi. In entrambi i casi si avvia sempre come amministratore, quindi
   Windows chiede la conferma (UAC) ogni volta: scrivere un disco intero richiede
   questi privilegi.
+- Estrai lo zip solo in una cartella in cui gli altri utenti del PC non possono
+  scrivere (il tuo profilo, non una cartella condivisa): il programma si avvia sempre
+  come amministratore, quindi chi può sostituire un file nella sua cartella può
+  eseguire codice come amministratore. L'installer lo mette in Programmi, che è
+  protetta.
+- Chiudi il programma prima di installare una versione più recente o di
+  disinstallarlo: l'installer te lo chiede e aspetta.
 - La modalità macchina virtuale richiede [QEMU per Windows](https://www.qemu.org/download/#windows),
   che non è incluso; l'installer rimanda alla pagina da cui scaricarlo. Installalo
   nella cartella predefinita (`C:\Program Files\qemu`) oppure aggiungilo al `PATH`.
@@ -81,6 +88,9 @@ chmod +x install-os-in-usb-<ver>-x86_64.AppImage
 - La modalità offline Debian/Ubuntu richiede i privilegi di root:
   `sudo -E ./install-os-in-usb-<ver>-x86_64.AppImage`. Se lo avvii senza, il
   programma ti mostra quel comando con il percorso reale del file.
+- `sudo -E` esegue il file come root. Tienilo in una cartella in cui puoi scrivere
+  solo tu e avvialo così solo se l'hai scaricato dalla pagina delle release: tutto
+  ciò che contiene viene eseguito con i privilegi di root.
 
 **Pacchetto Debian** (`_all.deb`, Debian 13 e Ubuntu 26.04 o più recenti)
 
@@ -319,7 +329,6 @@ Le issue sono scritte in inglese, ma puoi commentare e chiedere in italiano.
 | Niente di particolare | [Registrare una GIF dimostrativa](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Una nota sulla modalità VM nei due README](https://github.com/hackinglabs-stack/install-os-in-usb/issues/59) · [Provare su hardware reale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1), in ogni modalità e soprattutto offline Windows |
 | Qt / PySide6 | [Traduzioni con Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) |
 | Windows | La modalità offline Windows da Linux: applicare l'immagine con wimlib è facile, scrivere il BCD senza `bcdboot` è la questione aperta |
-| Pacchetti | [Un solo controllo di versione invece di quattro](https://github.com/hackinglabs-stack/install-os-in-usb/issues/39) nei workflow di confezionamento |
 | Debian / Ubuntu | [La modalità VM adatta il sistema alla macchina virtuale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55): perché la rete non funzionava su un PC vero, e che cosa farne |
 | Python, una prima patch | [Scrivere la lingua di questo computer come la scrive il modulo](https://github.com/hackinglabs-stack/install-os-in-usb/issues/57), piccola e autonoma |
 

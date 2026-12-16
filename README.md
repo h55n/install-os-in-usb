@@ -11,15 +11,16 @@
 Install a complete operating system (Windows or Linux) on an external USB drive
 starting from an ISO file, from Windows 11 or Ubuntu/Debian, with a graphical interface.
 
-> ## ⚠ BETA — v0.4.1, under development and testing
+> ## ⚠ BETA — v0.4.2, under development and testing
 >
 > **This program erases the drive you point it at.** Use it only with drives and
 > data you can afford to lose, and keep a backup.
 >
 > On 2026-12-15 virtual machine mode finished its **first installation on real
-> hardware** (Ubuntu 24.04). Nobody has yet **booted** a drive this program made on
-> a PC, though, and the offline modes have never run outside this repository. Every
-> run is a test; if something goes wrong, please
+> hardware** (Ubuntu 24.04), and that drive then **booted on another PC**, a Lenovo
+> notebook — with no network there, because the system was set up inside a virtual
+> machine ([#55](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55)). The offline modes have never run outside this
+> repository. Every run is a test; if something goes wrong, please
 > [tell us about it](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — that is exactly what this stage is for.
 >
 > What works today: **VM mode** (any ISO, with optional emulated TPM 2.0 and Secure
@@ -33,7 +34,7 @@ Every release carries ready-made packages, so neither Python nor pip is needed.
 ### [⬇ Download the latest version](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest)
 
 Pick the file for your system on that page. `<ver>` in the names below is the
-release version, for example `0.4.1`:
+release version, for example `0.4.2`:
 
 | Package | For | File |
 |---|---|---|
@@ -334,7 +335,7 @@ translations and hardware reports all count.
 | Contributor | Contributions |
 |---|---|
 | [@flaviomartil](https://github.com/flaviomartil) | Emulated TPM 2.0 for Windows 11 ([#6](https://github.com/hackinglabs-stack/install-os-in-usb/pull/6)) · **the whole offline Debian/Ubuntu backend** ([#7](https://github.com/hackinglabs-stack/install-os-in-usb/pull/7)), the engine behind v0.2 |
-| [@Pietro00x](https://github.com/Pietro00x) | **The whole offline Windows backend** ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)), the engine behind v0.3 · portable installs and drive-safety checks in VM mode ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)) · **every package of v0.4**: AppImage ([#23](https://github.com/hackinglabs-stack/install-os-in-usb/pull/23)), Windows installer and portable zip ([#25](https://github.com/hackinglabs-stack/install-os-in-usb/pull/25)), Debian package ([#26](https://github.com/hackinglabs-stack/install-os-in-usb/pull/26)) · messages that name the build you run ([#24](https://github.com/hackinglabs-stack/install-os-in-usb/pull/24)) · no console windows on Windows ([#27](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27)) · **seventeen review follow-ups** — the whole Secure Boot chain checked, safe boot-file writes, cleanups that cannot be cut short, 598 time zones, the x64 guard ([#45](https://github.com/hackinglabs-stack/install-os-in-usb/pull/45)) |
+| [@Pietro00x](https://github.com/Pietro00x) | **The whole offline Windows backend** ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)), the engine behind v0.3 · portable installs and drive-safety checks in VM mode ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)) · **every package of v0.4**: AppImage ([#23](https://github.com/hackinglabs-stack/install-os-in-usb/pull/23)), Windows installer and portable zip ([#25](https://github.com/hackinglabs-stack/install-os-in-usb/pull/25)), Debian package ([#26](https://github.com/hackinglabs-stack/install-os-in-usb/pull/26)) · messages that name the build you run ([#24](https://github.com/hackinglabs-stack/install-os-in-usb/pull/24)) · no console windows on Windows ([#27](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27)) · **seventeen review follow-ups** — the whole Secure Boot chain checked, safe boot-file writes, cleanups that cannot be cut short, 598 time zones, the x64 guard ([#45](https://github.com/hackinglabs-stack/install-os-in-usb/pull/45)) · **the licences of every bundled component in the packages**, one release workflow and pinned build tools ([#54](https://github.com/hackinglabs-stack/install-os-in-usb/pull/54)) |
 | [@Singh-Gurparas](https://github.com/Singh-Gurparas) | `core/proc.py` in the architecture tables, and the stray blank line that split each of them in two ([#53](https://github.com/hackinglabs-stack/install-os-in-usb/pull/53)) — the first contribution to arrive here through a `good first issue` |
 
 Maintained by [Hacking Labs APS](https://github.com/hackinglabs-stack).

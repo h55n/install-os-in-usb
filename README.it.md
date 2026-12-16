@@ -11,15 +11,16 @@
 Installa un sistema operativo completo (Windows o Linux) su un disco esterno USB
 partendo da un file ISO, da Windows 11 o da Ubuntu/Debian, con interfaccia grafica.
 
-> ## ⚠ BETA — v0.4.1, software in sviluppo e in prova
+> ## ⚠ BETA — v0.4.2, software in sviluppo e in prova
 >
 > **Il programma cancella il disco che gli indichi.** Usalo solo con dischi e dati
 > che puoi permetterti di perdere, e tieni una copia di sicurezza.
 >
 > Il 15/12/2026 la modalità macchina virtuale ha portato a termine la sua **prima
-> installazione su hardware reale** (Ubuntu 24.04). Nessuno però ha ancora **avviato**
-> su un PC una chiavetta prodotta dal programma, e le modalità offline non sono mai
-> state provate fuori di qui. Ogni esecuzione è una prova: se qualcosa va storto,
+> installazione su hardware reale** (Ubuntu 24.04), e quel disco si è poi **avviato
+> su un altro PC**, un notebook Lenovo — senza rete, però, perché il sistema era stato
+> configurato dentro una macchina virtuale ([#55](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55)). Le modalità
+> offline non sono mai state provate fuori di qui. Ogni esecuzione è una prova: se qualcosa va storto,
 > [raccontacelo](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — questa fase serve esattamente a quello.
 >
 > Che cosa funziona oggi: la **modalità macchina virtuale** (qualsiasi ISO, con TPM
@@ -34,7 +35,7 @@ Ogni release contiene pacchetti pronti, quindi non servono né Python né pip.
 ### [⬇ Scarica l'ultima versione](https://github.com/hackinglabs-stack/install-os-in-usb/releases/latest)
 
 Scegli da lì il file per il tuo sistema. `<ver>` nei nomi qui sotto è la versione
-della release, per esempio `0.4.1`:
+della release, per esempio `0.4.2`:
 
 | Pacchetto | Per | File |
 |---|---|---|
@@ -345,7 +346,7 @@ documentazione, traduzioni e segnalazioni da hardware reale contano allo stesso 
 | Persona | Contributi |
 |---|---|
 | [@flaviomartil](https://github.com/flaviomartil) | TPM 2.0 emulato per Windows 11 ([#6](https://github.com/hackinglabs-stack/install-os-in-usb/pull/6)) · **tutto il backend offline Debian/Ubuntu** ([#7](https://github.com/hackinglabs-stack/install-os-in-usb/pull/7)), il motore della v0.2 |
-| [@Pietro00x](https://github.com/Pietro00x) | **Tutto il backend offline Windows** ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)), il motore della v0.3 · installazioni portabili e controlli di sicurezza sui dischi in modalità VM ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)) · **tutti i pacchetti della v0.4**: AppImage ([#23](https://github.com/hackinglabs-stack/install-os-in-usb/pull/23)), installer e zip portabile per Windows ([#25](https://github.com/hackinglabs-stack/install-os-in-usb/pull/25)), pacchetto Debian ([#26](https://github.com/hackinglabs-stack/install-os-in-usb/pull/26)) · messaggi che nominano il pacchetto che stai usando ([#24](https://github.com/hackinglabs-stack/install-os-in-usb/pull/24)) · niente finestre di console su Windows ([#27](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27)) · **diciassette correzioni dalla revisione** — catena Secure Boot controllata per intero, file di avvio scritti in modo sicuro, pulizie che non si interrompono a metà, 598 fusi orari, il controllo sull'architettura x64 ([#45](https://github.com/hackinglabs-stack/install-os-in-usb/pull/45)) |
+| [@Pietro00x](https://github.com/Pietro00x) | **Tutto il backend offline Windows** ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)), il motore della v0.3 · installazioni portabili e controlli di sicurezza sui dischi in modalità VM ([#22](https://github.com/hackinglabs-stack/install-os-in-usb/pull/22)) · **tutti i pacchetti della v0.4**: AppImage ([#23](https://github.com/hackinglabs-stack/install-os-in-usb/pull/23)), installer e zip portabile per Windows ([#25](https://github.com/hackinglabs-stack/install-os-in-usb/pull/25)), pacchetto Debian ([#26](https://github.com/hackinglabs-stack/install-os-in-usb/pull/26)) · messaggi che nominano il pacchetto che stai usando ([#24](https://github.com/hackinglabs-stack/install-os-in-usb/pull/24)) · niente finestre di console su Windows ([#27](https://github.com/hackinglabs-stack/install-os-in-usb/pull/27)) · **diciassette correzioni dalla revisione** — catena Secure Boot controllata per intero, file di avvio scritti in modo sicuro, pulizie che non si interrompono a metà, 598 fusi orari, il controllo sull'architettura x64 ([#45](https://github.com/hackinglabs-stack/install-os-in-usb/pull/45)) · **le licenze di tutti i componenti inclusi nei pacchetti**, un solo workflow di rilascio e strumenti di build fissati ([#54](https://github.com/hackinglabs-stack/install-os-in-usb/pull/54)) |
 | [@Singh-Gurparas](https://github.com/Singh-Gurparas) | `core/proc.py` nelle tabelle dell'architettura, e la riga vuota che spezzava in due ciascuna delle due ([#53](https://github.com/hackinglabs-stack/install-os-in-usb/pull/53)) — il primo contributo arrivato qui tramite una `good first issue` |
 
 Progetto curato da [Hacking Labs APS](https://github.com/hackinglabs-stack).

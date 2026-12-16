@@ -10,10 +10,17 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
-Nearly everything below comes from the review of v0.3 and v0.4: seventeen of the
-follow-up issues it opened, fixed by
-[@Pietro00x](https://github.com/hackinglabs-stack/install-os-in-usb/pulls?q=author%3APietro00x) in
-[#45](https://github.com/hackinglabs-stack/install-os-in-usb/pull/45), one commit per issue.
+## [0.4.2] – 2026-12-16
+
+**Beta.** The program erases the drive you point it at. Use it only with drives and
+data you can afford to lose, and please
+[report what happens](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1).
+
+Nearly everything below comes from the review of v0.3 and v0.4, fixed by
+[@Pietro00x](https://github.com/hackinglabs-stack/install-os-in-usb/pulls?q=author%3APietro00x):
+seventeen code issues in
+[#45](https://github.com/hackinglabs-stack/install-os-in-usb/pull/45), one commit per issue, and
+the packaging ones in [#54](https://github.com/hackinglabs-stack/install-os-in-usb/pull/54).
 
 ### Changed
 
@@ -408,7 +415,8 @@ so never point it at a drive whose contents matter.
 Thank you to [@flaviomartil](https://github.com/flaviomartil), the project's first
 external contributor.
 
-[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/hackinglabs-stack/install-os-in-usb/compare/v0.2.0...v0.3.0

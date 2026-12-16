@@ -4,10 +4,8 @@ name: Fedora and Arch Linux packages
 # install-os-in-usb-<version>-1-any.pkg.tar.zst, installs each on its
 # distribution with the distribution's own package manager, which has to fetch
 # every dependency (PySide6 included) by itself, and runs the installed
-# program there. Both are built on Ubuntu with rpmbuild and makepkg: they are
-# architecture-independent and hold files put together by
-# packaging/linux/native/build_native.py, so only the installation needs the
-# real distribution.
+# program there. Both hold the files put together by
+# packaging/linux/native/build_native.py and are architecture-independent.
 on:
   pull_request:
     paths:
@@ -41,21 +39,54 @@ jobs:
   build:
     name: Build the ${{ matrix.format }} package
     runs-on: ubuntu-24.04
+    # The .rpm is built here with Ubuntu's rpmbuild; the Arch package with
+    # Arch's own makepkg, in an Arch container (makepkg refuses to run as
+    # root, so it runs as a user made for it).
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - format: rpm
-            tools: rpm
+            container: ""
           - format: arch
-            tools: makepkg fakeroot libarchive-tools zstd
+            container: "archlinux:latest"
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Install the tools
+        env:
+          FORMAT: ${{ matrix.format }}
+        run: |
+          case "$FORMAT" in
+            rpm)
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends rpm
+              ;;
+            arch)
+              pacman -Syu --noconfirm --needed base-devel git python
+              useradd --create-home builder
+              ;;
+          esac
+
       - uses: actions/checkout@v4
+
+      # The Ubuntu runner takes its Python from setup-python; in the Arch
+      # container the build runs in a virtual environment of Arch's Python,
+      # since Arch's own Python refuses pip installs into the system.
       - uses: actions/setup-python@v5
+        if: matrix.format == 'rpm'
         with:
           python-version: "3.12"
+
+      - name: Prepare Python
+        env:
+          FORMAT: ${{ matrix.format }}
+        run: |
+          if [ "$FORMAT" = arch ]; then
+            python -m venv /opt/build-venv
+            echo "/opt/build-venv/bin" >> "$GITHUB_PATH"
+          fi
 
       # On a release this also checks the tag against the version.
       - name: Read the package version
@@ -67,23 +98,23 @@ jobs:
           python -m pip install --disable-pip-version-check --only-binary :all:
           --require-hashes -r packaging/build-requirements.txt
 
-      - name: Install ${{ matrix.tools }}
-        env:
-          TOOLS: ${{ matrix.tools }}
-        run: |
-          sudo apt-get update
-          # shellcheck disable=SC2086 # a list of package names
-          sudo apt-get install -y --no-install-recommends $TOOLS
-
       # The commit date dates the files, so two builds of the same commit
       # carry the same dates.
       - name: Build
         env:
           FORMAT: ${{ matrix.format }}
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          python packaging/linux/native/build_native.py "$FORMAT" --output dist
+          mkdir -p dist
+          if [ "$FORMAT" = arch ]; then
+            chown -R builder: "$GITHUB_WORKSPACE"
+            runuser -u builder -- env "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
+              "$(command -v python)" packaging/linux/native/build_native.py arch --output dist
+          else
+            python packaging/linux/native/build_native.py rpm --output dist
+          fi
           ls -l dist
 
       # release-packages.yml fetches these artifacts by their names.

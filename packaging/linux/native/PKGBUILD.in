@@ -31,6 +31,8 @@ optdepends=(
   'udisks2: check the boot files of the drive after virtual machine mode'
 )
 install=install-os-in-usb.install
+# The staged files are final: nothing to strip, no debug package.
+options=('!strip' '!debug')
 
 package() {
   cp -a "$startdir/root/." "$pkgdir/"

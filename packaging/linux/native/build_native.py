@@ -169,8 +169,6 @@ def build_arch(wheel: Path, output: Path, project, work: Path) -> Path:
         "PKGDEST": str(output),
         "PKGEXT": ".pkg.tar.zst",
         "BUILDDIR": str(work / "build"),
-        # The staged files are final: nothing to strip, no debug package.
-        "OPTIONS": "",
         "PACKAGER": project.maintainer,
     }
     subprocess.run(

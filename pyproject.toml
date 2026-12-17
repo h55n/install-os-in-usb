@@ -1,5 +1,7 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
+# setuptools builds wheels by itself since 70.1, so "wheel" is not listed: the
+# PyPI workflow builds with --no-isolation and the pinned setuptools alone.
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]

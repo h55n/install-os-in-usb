@@ -249,6 +249,12 @@ con la stessa forma:
   di PyPI; poi un solo job allega i file di quelli riusciti con
   `gh release upload --clobber`. Quel job, in quell'unico file, è il solo ad avere
   `contents: write`; tutto il resto gira con `contents: read`.
+- Il workflow di PyPI, `publish.yml`, parte solo a mano. Costruisce sdist e wheel
+  come i pacchetti costruiscono la loro: con il setuptools fissato in
+  `packaging/build-requirements.txt` e `build` da
+  `packaging/publish-requirements.txt`, entrambi con verifica degli hash, e
+  `--no-isolation`. Prima di caricare qualunque cosa controlla che la wheel indichi
+  quel setuptools come il backend che l'ha costruita.
 
 `packaging/project_metadata.py` è l'unico punto in cui i pacchetti leggono
 `pyproject.toml`: la versione, l'editore e l'indirizzo del progetto vengono da lì.

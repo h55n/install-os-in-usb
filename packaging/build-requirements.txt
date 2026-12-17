@@ -1,13 +1,16 @@
 # The build backend that turns the sources into the project's wheel, for the
-# AppImage, the .deb and the Windows package alike, installed with
-# --require-hashes.
+# AppImage, the .deb and the Windows package alike, and for the wheel on PyPI
+# (.github/workflows/publish.yml, with publish-requirements.txt), installed
+# with --require-hashes.
 #
 # pyproject.toml asks for "setuptools>=77", and pip's default is to fetch the
 # newest setuptools into a throw-away build environment at every build. The
 # wheel it produces goes into files people download and run as root or as
 # administrator, so the three builds install this one instead and tell pip to
-# use it (--no-build-isolation). setuptools has built wheels without the
-# separate "wheel" package since 70.1, so nothing else is needed.
+# use it (--no-build-isolation); so does the PyPI build, since that wheel is
+# what "pip install install-os-in-usb" installs. setuptools has built wheels
+# without the separate "wheel" package since 70.1, so nothing else is needed,
+# and pyproject.toml does not ask for it.
 #
 # One file is published for every platform (py3-none-any), so there is one
 # hash. To update, change the version and take the sha256 of that wheel from

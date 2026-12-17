@@ -101,9 +101,39 @@ A longer body after a blank line is welcome when the reasoning is not obvious.
 - Type hints on function signatures.
 - **Comments, docstrings, identifiers and commit messages are in English**, so that
   contributors anywhere can read the code.
-- The user interface is currently in Italian; proper internationalisation is planned
-  (see the roadmap). Do not hardcode new user-facing strings in English until that lands —
-  follow the existing pattern and we will translate everything together.
+- The user interface is in Italian for everybody until v0.5, and its messages are
+  moving to English source text with an Italian translation
+  ([#18](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18)). See below.
+
+### Interface text and translations
+
+A **new or changed message** the user can read is written in English and goes
+through `translate()`, with its Italian translation in
+`src/install_os_in_usb/resources/translations/it.ts`:
+
+```python
+from install_os_in_usb.core.i18n import translate
+
+raise BackendError(translate("LinuxOfflineBackend", "No space left on {device}.").format(device=disk))
+```
+
+- The first argument is the class or module the message belongs to; the text is
+  written out in the call (no f-string), and placeholders have names and are
+  filled in with `.format()` after the call.
+- Then, from `src/install_os_in_usb/`, add it to the catalog and write the Italian
+  between `<translation>` and `</translation>` (with Qt Linguist, or any editor):
+
+  ```bash
+  pyside6-lupdate -locations none -no-obsolete -source-language en -target-language it $(git ls-files '*.py') -ts resources/translations/it.ts
+  ```
+
+- `pytest -q` tells you if a message has no Italian translation, if a placeholder
+  differs, or if `it.ts` keeps a message the code no longer has.
+- To see the English text: `INSTALL_OS_IN_USB_LANGUAGE=en install-os-in-usb`.
+
+Older messages are still written in Italian; moving a file over is a welcome,
+self-contained contribution. Translations into other languages will be welcome
+once every message has moved.
 
 ## How pull requests are handled
 

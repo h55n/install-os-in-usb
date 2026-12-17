@@ -102,9 +102,39 @@ Un corpo più lungo dopo una riga vuota è benvenuto quando il motivo non è evi
 - Annotazioni di tipo nelle firme delle funzioni.
 - **Commenti, docstring, nomi e messaggi di commit sono in inglese**, così che chiunque,
   ovunque, possa leggere il codice.
-- L'interfaccia utente è attualmente in italiano; l'internazionalizzazione vera e propria
-  è in programma (vedi la roadmap). Non inserire nuove stringhe visibili all'utente
-  direttamente in inglese finché non arriva: segui lo schema esistente e tradurremo tutto insieme.
+- L'interfaccia utente è in italiano per tutti fino alla v0.5, e i suoi messaggi stanno
+  passando a un testo sorgente in inglese con la traduzione italiana
+  ([#18](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18)). Vedi sotto.
+
+### Testi dell'interfaccia e traduzioni
+
+Un **messaggio nuovo o modificato** che l'utente può leggere si scrive in inglese e
+passa da `translate()`, con la traduzione italiana in
+`src/install_os_in_usb/resources/translations/it.ts`:
+
+```python
+from install_os_in_usb.core.i18n import translate
+
+raise BackendError(translate("LinuxOfflineBackend", "No space left on {device}.").format(device=disk))
+```
+
+- Il primo argomento è la classe o il modulo a cui appartiene il messaggio; il testo
+  è scritto per esteso nella chiamata (niente f-string) e i segnaposto hanno un nome
+  e si riempiono con `.format()` dopo la chiamata.
+- Poi, da `src/install_os_in_usb/`, aggiungilo al catalogo e scrivi l'italiano tra
+  `<translation>` e `</translation>` (con Qt Linguist o con qualsiasi editor):
+
+  ```bash
+  pyside6-lupdate -locations none -no-obsolete -source-language en -target-language it $(git ls-files '*.py') -ts resources/translations/it.ts
+  ```
+
+- `pytest -q` ti dice se un messaggio non ha la traduzione italiana, se un segnaposto
+  è diverso o se `it.ts` conserva un messaggio che il codice non ha più.
+- Per vedere il testo inglese: `INSTALL_OS_IN_USB_LANGUAGE=en install-os-in-usb`.
+
+I messaggi più vecchi sono ancora scritti in italiano; spostare un file è un
+contributo gradito e autonomo. Le traduzioni in altre lingue saranno benvenute
+quando tutti i messaggi saranno passati.
 
 ## Come vengono gestite le pull request
 

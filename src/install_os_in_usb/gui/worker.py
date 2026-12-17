@@ -11,6 +11,7 @@ from PySide6.QtCore import QThread, Signal
 
 from install_os_in_usb.backends import registry
 from install_os_in_usb.backends.base import BackendError, InstallRequest
+from install_os_in_usb.core.i18n import translate
 
 
 class InstallWorker(QThread):
@@ -53,11 +54,16 @@ class InstallWorker(QThread):
             self.failed.emit(str(exc))
             return
         except Exception as exc:  # a thread must not die silently
-            self.failed.emit(f"Errore imprevisto: {exc}")
+            self.failed.emit(
+                translate("InstallWorker", "Unexpected error: {error}").format(error=exc)
+            )
             return
         if getattr(self._backend, "cancelled", False):
-            self.failed.emit("Installazione annullata dall'utente.")
+            self.failed.emit(translate("InstallWorker", "Installation cancelled by the user."))
             return
         self.finished_ok.emit(
-            "Installazione completata. Puoi estrarre il disco e provarlo su un altro PC."
+            translate(
+                "InstallWorker",
+                "Installation complete. You can unplug the drive and try it on another PC.",
+            )
         )

@@ -221,7 +221,7 @@ tests/                 # automated tests
 - [x] **v0.2** – Offline mode for Debian/Ubuntu with user creation, reachable from the interface
 - [x] **[v0.3](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/2)** – Offline mode for Windows 10/11 from a Windows host (DISM + bcdboot + unattend.xml), portable installs and boot check in VM mode, drive safety checks
 - [x] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Packages: AppImage and `.deb` for Linux, installer and portable zip for Windows
-- [ ] **[v0.5](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/4)** – Interface internationalisation (Italian and English) and visual redesign
+- [ ] **[v0.5](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/4)** – Interface internationalisation (Italian and English) and visual redesign · *started: the translation mechanism is in place, and the messages are moving to English a file at a time*
 - [ ] **v1.0** – First stable release
 
 ## Using VM mode

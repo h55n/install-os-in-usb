@@ -228,7 +228,7 @@ tests/                 # test automatici
 - [x] **v0.2** – Modalità offline Debian/Ubuntu con creazione utente, raggiungibile dall'interfaccia
 - [x] **[v0.3](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/2)** – Modalità offline Windows 10/11 da Windows (DISM + bcdboot + unattend.xml), installazioni portabili e controllo dell'avvio in modalità VM, controlli di sicurezza sui dischi
 - [x] **[v0.4](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/3)** – Pacchetti: AppImage e `.deb` per Linux, installer e zip portabile per Windows
-- [ ] **[v0.5](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/4)** – Internazionalizzazione dell'interfaccia (italiano e inglese) e revisione grafica
+- [ ] **[v0.5](https://github.com/hackinglabs-stack/install-os-in-usb/milestone/4)** – Internazionalizzazione dell'interfaccia (italiano e inglese) e revisione grafica · *iniziata: il meccanismo delle traduzioni c'è, e i messaggi passano all'inglese un file alla volta*
 - [ ] **v1.0** – Prima versione stabile
 
 ## Uso della modalità macchina virtuale

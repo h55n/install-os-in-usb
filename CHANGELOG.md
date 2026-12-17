@@ -10,6 +10,20 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+### Added
+
+- **The translation mechanism for v0.5**
+  ([#18](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18)). Every
+  message, in the window and in the backends alike, can now go through one function,
+  `core.i18n.translate()`, with English as the source text and the Italian in a Qt
+  Linguist catalog shipped inside the package (`resources/translations/it.ts`), read
+  without a compile step. The program still speaks Italian to everybody, as before;
+  `INSTALL_OS_IN_USB_LANGUAGE=en` shows the messages already moved to English. The
+  first three — the end-of-installation messages — have moved; the rest follow a file
+  at a time, and CONTRIBUTING explains how. Tests make sure every message has its
+  Italian translation with the same placeholders, and `--self-test` that every
+  package carries the catalog.
+
 ### Documentation
 
 - **Why a drive installed in VM mode can lose its network on another PC.** Both

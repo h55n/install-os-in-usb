@@ -18,7 +18,7 @@
 |---|---|
 | `__main__.py` | Punto di ingresso. Importa Qt in ritardo, così l'avvio resta rapido; gestisce `--version` e `--self-test` (vedi *Pacchetti*). |
 | `selftest.py` | `--self-test`: dimostra che una build del programma riesce ad avviarsi. |
-| `resources/` | L'icona del programma, distribuita dentro il pacchetto. |
+| `resources/` | L'icona del programma e le traduzioni (`translations/<lingua>.ts`), distribuite dentro il pacchetto. |
 | `gui/app.py` | L'unica finestra: modulo, registro, barra di avanzamento, conferme. |
 | `gui/worker.py` | `QThread` che esegue un backend e riporta i risultati con i segnali. |
 | `core/disks.py` | Rilevazione dei dischi rimovibili (`lsblk` su Linux, `Get-Disk` su Windows) e i controlli che tengono il programma lontano dal disco sbagliato (vedi *Sicurezza dei dischi*). |
@@ -27,6 +27,7 @@
 | `core/esp.py` | Controlla, e ripara, `EFI\BOOT\BOOTX64.EFI` sulla partizione EFI di un disco, per tutte le modalità: i nomi dei bootloader, la catena di shim e l'unica regola per `fbx64.efi` di shim stanno qui. |
 | `core/fatimage.py` | Costruisce l'immagine FAT12 da 1,44 MB con il file di risposte della modalità VM. |
 | `core/hostsettings.py` | Il fuso orario e la lingua di questo computer, da cui il modulo parte invece che da un valore fisso. Non risponde niente quando non riesce a saperlo. |
+| `core/i18n.py` | La lingua dell'interfaccia: `translate()` per ogni messaggio, della finestra come dei backend, e i cataloghi di Qt Linguist che legge (vedi *Lingua dell'interfaccia*). |
 | `core/report.py` | L'intestazione del registro salvato con **Salva registro…**. |
 | `core/proc.py` | Avvia i processi figli senza aprire una finestra della console su Windows. |
 | `backends/base.py` | Tipi comuni a tutti i backend: richiesta, impostazioni, errori. |
@@ -273,6 +274,36 @@ Restano fuori di proposito: QEMU e il firmware sono grandi, seguono rilasci e
 correzioni di sicurezza propri, e i percorsi del firmware cambiano da una
 distribuzione all'altra; gli strumenti Linux fanno parte di qualsiasi sistema in
 grado di usare la modalità.
+
+## Lingua dell'interfaccia
+
+La v0.5 porta ogni messaggio a un testo sorgente in inglese con la sua traduzione
+italiana ([#18](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18)).
+Il meccanismo c'è; i messaggi si spostano un file alla volta.
+
+- **Una sola funzione per ogni messaggio**, `core.i18n.translate(contesto, testo)`,
+  nella finestra come nei backend. I backend non devono importare Qt e i loro
+  messaggi arrivano alla finestra come semplici stringhe, quindi `self.tr()` di Qt
+  ne coprirebbe solo metà; una ricerca in puro Python li copre tutti. Il contesto è
+  la classe o il modulo a cui appartiene il messaggio. I segnaposto hanno un nome e
+  si riempiono *dopo* la ricerca (`translate(...).format(error=exc)`), così una
+  traduzione può spostarli.
+- **I cataloghi sono file di Qt Linguist**, `resources/translations/<lingua>.ts`.
+  `pyside6-lupdate` trova le chiamate a `translate()` e le aggiunge al file; chi
+  traduce lo modifica con Qt Linguist o con un editor di testo. Il programma legge
+  il `.ts` da sé con il parser XML standard, quindi non c'è un `.qm` da compilare,
+  da versionare o da dimenticare in un pacchetto. Si usano solo le traduzioni
+  finite; per il resto compare il testo inglese.
+- **Quale lingua.** `INSTALL_OS_IN_USB_LANGUAGE=en` (o `it`) ne sceglie una. Senza,
+  il programma resta in italiano per tutti, come è sempre stato, finché tutti i
+  messaggi non sono passati: un computer impostato in inglese avrebbe altrimenti
+  metà dell'una e metà dell'altra. Allora si accende `FOLLOW_SYSTEM_LANGUAGE`,
+  decide la lingua del computer (letta da `core/hostsettings.py`) e le lingue senza
+  catalogo ricevono l'inglese.
+- **Protetto dai test.** Ogni chiamata a `translate()` deve scrivere il testo per
+  esteso, avere una traduzione italiana finita con gli stessi segnaposto, e `it.ts`
+  non deve contenere niente che il codice non dica più. `--self-test` controlla che
+  ogni pacchetto contenga il catalogo italiano.
 
 ## Test
 

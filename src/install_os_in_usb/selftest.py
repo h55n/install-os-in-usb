@@ -7,7 +7,9 @@ self-test runs inside the build itself:
 1. every module of the package is imported, the lazily imported ones included;
 2. every installation mode's requirement check runs (read-only: it only looks
    for programs, firmware files and privileges);
-3. the main window is built on Qt's offscreen platform and its icon loaded.
+3. the catalog of the default interface language is found and read, since a
+   build without it would show English text among the Italian;
+4. the main window is built on Qt's offscreen platform and its icon loaded.
 
 Nothing here touches a disk.  The drive list the window fills in comes from
 the same read-only query it runs at every start.
@@ -35,6 +37,7 @@ MODULES: tuple[str, ...] = (
     "install_os_in_usb.core.esp",
     "install_os_in_usb.core.fatimage",
     "install_os_in_usb.core.hostsettings",
+    "install_os_in_usb.core.i18n",
     "install_os_in_usb.core.privileges",
     "install_os_in_usb.core.proc",
     "install_os_in_usb.core.report",
@@ -62,6 +65,20 @@ def _check_modes() -> None:
         requirements = registry.check_requirements(mode)
         found = sum(1 for requirement in requirements if requirement.found)
         _say(f"modalità {mode.value}: {found}/{len(requirements)} requisiti presenti")
+
+
+def _check_translations() -> None:
+    from install_os_in_usb.core import i18n
+
+    if i18n.DEFAULT_LANGUAGE not in i18n.available_languages():
+        raise RuntimeError(f"manca la traduzione «{i18n.DEFAULT_LANGUAGE}»")
+    messages = len(i18n.load_catalog(i18n.DEFAULT_LANGUAGE))
+    if not messages:
+        raise RuntimeError(f"la traduzione «{i18n.DEFAULT_LANGUAGE}» è vuota")
+    _say(
+        f"lingua: {i18n.current_language()}; «{i18n.DEFAULT_LANGUAGE}» con "
+        f"{messages} messaggi tradotti"
+    )
 
 
 def _check_window() -> None:
@@ -92,6 +109,7 @@ def run_self_test() -> int:
     try:
         _check_modules()
         _check_modes()
+        _check_translations()
         _check_window()
     except Exception:
         _say(traceback.format_exc().rstrip())

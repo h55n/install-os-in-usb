@@ -18,7 +18,7 @@
 |---|---|
 | `__main__.py` | Entry point. Imports Qt lazily so `--help`-style use stays fast; handles `--version` and `--self-test` (see *Packaging*). |
 | `selftest.py` | `--self-test`: proves a build of the program can start. |
-| `resources/` | The application icon, shipped inside the package. |
+| `resources/` | The application icon and the translations (`translations/<lang>.ts`), shipped inside the package. |
 | `gui/app.py` | The single window: form, log, progress bar, confirmations. |
 | `gui/worker.py` | `QThread` that runs a backend and reports back through signals. |
 | `core/disks.py` | Removable drive detection (`lsblk` on Linux, `Get-Disk` on Windows) and the checks that keep the program away from the wrong drive (see *Disk safety*). |
@@ -27,6 +27,7 @@
 | `core/esp.py` | Checks, and repairs, `EFI\BOOT\BOOTX64.EFI` on a drive's EFI partition, for every mode: the loader names, the shim chain and the one rule for shim's `fbx64.efi` live here. |
 | `core/fatimage.py` | Builds the 1.44 MB FAT12 image that carries VM mode's answer file. |
 | `core/hostsettings.py` | This machine's own time zone and language, which the form starts from instead of a fixed default. Answers nothing when it cannot tell. |
+| `core/i18n.py` | The interface language: `translate()` for every message, the window's and the backends' alike, and the Qt Linguist catalogs it reads (see *Interface language*). |
 | `core/report.py` | The header of the log saved with **Salva registro…**. |
 | `core/proc.py` | Starts child processes without opening a console window on Windows. |
 | `backends/base.py` | Types shared by every backend: request, settings, errors. |
@@ -263,6 +264,33 @@ drive; they are looked up on the `PATH` at run time, as from a source checkout:
 They stay out on purpose: QEMU and the firmware are large, follow their own
 releases and security fixes, and the firmware paths are specific to each
 distribution; the Linux tools are part of any system that can run the mode.
+
+## Interface language
+
+v0.5 moves every message to English source text with an Italian translation
+([#18](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18)). The
+mechanism is in place; the messages are being moved over a file at a time.
+
+- **One function for every message**, `core.i18n.translate(context, text)`, in the
+  window and in the backends alike. The backends must not import Qt and their
+  messages reach the window as plain strings, so Qt's `self.tr()` would cover only
+  half of them; a plain-Python lookup covers both. The context is the class or
+  module the message belongs to. Placeholders are named and filled in *after* the
+  lookup (`translate(...).format(error=exc)`), so a translation can move them.
+- **Catalogs are Qt Linguist files**, `resources/translations/<lang>.ts`. `pyside6-lupdate`
+  finds the `translate()` calls and adds them to the file; translators edit it with
+  Qt Linguist or a text editor. The program reads the `.ts` itself with the standard
+  XML parser, so there is no `.qm` to compile, commit or forget in a package. Only
+  finished translations are used; anything else shows the English source.
+- **Which language.** `INSTALL_OS_IN_USB_LANGUAGE=en` (or `it`) chooses one. Without
+  it the program stays in Italian for everybody, as it always has, until every
+  message has moved: a machine set to English would otherwise get half of each.
+  Then `FOLLOW_SYSTEM_LANGUAGE` turns on, the machine's language decides (read by
+  `core/hostsettings.py`), and languages without a catalog get English.
+- **Guarded by tests.** Every `translate()` call must spell its text out literally,
+  have a finished Italian translation with the same placeholders, and `it.ts` must
+  hold nothing the code no longer says. `--self-test` checks that every build
+  carries the Italian catalog.
 
 ## Testing
 

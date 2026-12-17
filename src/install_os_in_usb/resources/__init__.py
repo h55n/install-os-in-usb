@@ -1,4 +1,4 @@
-"""Files shipped inside the package: the application icon.
+"""Files shipped inside the package: the application icon and the translations.
 
 They are read through :mod:`importlib.resources`, never through ``__file__``,
 so they load the same way from a source checkout, an installed wheel, a frozen
@@ -6,7 +6,8 @@ Windows build or an AppImage.
 
 ``icon.svg`` is the source; ``icon-256.png`` and ``icon.ico`` are rendered from
 it by ``packaging/render_icons.py`` and committed, so no build step needs Qt's
-SVG support.
+SVG support.  ``translations/<lang>.ts`` are the interface catalogs, read by
+:mod:`install_os_in_usb.core.i18n`.
 """
 
 from __future__ import annotations

@@ -42,6 +42,10 @@ def _tolerant_stdout() -> None:
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv if argv is None else argv
     options = args[1:]
+
+    from install_os_in_usb.core import i18n
+
+    i18n.install()
     if options:
         _tolerant_stdout()
     if "--help" in options or "-h" in options:

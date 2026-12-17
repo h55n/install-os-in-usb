@@ -28,6 +28,18 @@ partendo da un file ISO, da Windows 11 o da Ubuntu/Debian, con interfaccia grafi
 > Debian/Ubuntu** da Linux e la **modalità offline Windows** da Windows, entrambe
 > senza macchina virtuale.
 
+## 🙌 Cerchiamo tester e collaboratori!
+
+Aiutaci a migliorare Install OS in USB. Cerchiamo utenti Windows e Linux disponibili
+a testare il software, segnalare bug, suggerire miglioramenti e contribuire allo
+sviluppo del progetto open source.
+
+Provare il programma su hardware vero è la cosa più utile in assoluto in questo
+momento, e non richiede di scrivere codice: una [segnalazione hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/new?template=hardware_report.yml) che racconti se
+il disco è partito sul tuo computer vale quanto una patch. Se invece vuoi scrivere
+codice, si comincia dalla [guida per contribuire](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.it.md) e dall'etichetta
+[`good first issue`](https://github.com/hackinglabs-stack/install-os-in-usb/labels/good%20first%20issue).
+
 ## Download
 
 Ogni release contiene pacchetti pronti, quindi non servono né Python né pip.

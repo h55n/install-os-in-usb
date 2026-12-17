@@ -305,3 +305,10 @@ commands are replaced with fakes, and the GUI tests run on Qt's `offscreen`
 platform. What this cannot cover is whether a drive produced by the VM backend
 actually boots on real hardware: that is what the hardware report template in
 the issue tracker is for.
+
+## We are looking for testers and contributors!
+
+Help us improve Install OS in USB. We are looking for Windows and Linux users willing
+to test the software, report bugs, suggest improvements and contribute to this
+open-source project. Start from the [contributing guide](../CONTRIBUTING.md), or send a
+[hardware report](https://github.com/hackinglabs-stack/install-os-in-usb/issues/new?template=hardware_report.yml) — no code needed.

@@ -6,6 +6,8 @@ body:
     attributes:
       value: |
         You can write in English or Italian / Puoi scrivere in inglese o in italiano.
+
+        **We are looking for testers and contributors!** Windows and Linux users wanted — see the [contributing guide](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md).
   - type: textarea
     id: problem
     attributes:

@@ -318,3 +318,10 @@ I comandi esterni vengono sostituiti da finti equivalenti e i test dell'interfac
 girano sulla piattaforma `offscreen` di Qt. Quello che non si può verificare così
 è se un disco preparato dalla modalità VM si avvii davvero su hardware reale:
 per questo esiste il modello «report hardware» nelle issue.
+
+## Cerchiamo tester e collaboratori!
+
+Aiutaci a migliorare Install OS in USB. Cerchiamo utenti Windows e Linux disponibili a
+testare il software, segnalare bug, suggerire miglioramenti e contribuire allo sviluppo
+del progetto open source. Si parte dalla [guida per contribuire](../CONTRIBUTING.it.md), oppure da una
+[segnalazione hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/new?template=hardware_report.yml) — senza scrivere codice.

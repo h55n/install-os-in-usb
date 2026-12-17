@@ -8,6 +8,8 @@ body:
         These reports are extremely useful: we cannot test every machine, firmware and drive.
         Positive reports are just as welcome as failures.
         You can write in English or Italian / Puoi scrivere in inglese o in italiano.
+
+        **We are looking for testers and contributors!** Windows and Linux users wanted — see the [contributing guide](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md).
   - type: dropdown
     id: outcome
     attributes:

@@ -7,6 +7,14 @@ tool, which means almost everything is still open and your help matters.
 
 By participating you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
+## We are looking for testers and contributors!
+
+Help us improve Install OS in USB. We are looking for Windows and Linux users
+willing to test the software, report bugs, suggest improvements and contribute to
+this open-source project. You do not need to be a Python developer: a report
+saying whether a drive booted on your machine is one of the most useful things
+anyone can send us.
+
 ## Where to start
 
 - Issues labelled **[`good first issue`](https://github.com/hackinglabs-stack/install-os-in-usb/labels/good%20first%20issue)**

@@ -6,3 +6,6 @@ contact_links:
   - name: 🔒 Security issue
     url: https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CODE_OF_CONDUCT.md#reporting
     about: Please report security problems privately, not as a public issue.
+  - name: 🙌 We are looking for testers and contributors!
+    url: https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md#we-are-looking-for-testers-and-contributors
+    about: Windows and Linux users wanted to test the software, report bugs and help build it.

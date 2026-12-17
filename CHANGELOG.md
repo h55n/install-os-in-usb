@@ -10,6 +10,18 @@ the work.
 Planned work is tracked in the
 [milestones](https://github.com/hackinglabs-stack/install-os-in-usb/milestones).
 
+### Documentation
+
+- **Why a drive installed in VM mode can lose its network on another PC.** Both
+  architecture documents now say, next to the choice of an AHCI disk, that the
+  distribution's installer only ever sees the virtual machine's hardware, so an
+  installer that picks firmware by detection can leave out what a real Intel or
+  Realtek card needs, and they point at offline Debian/Ubuntu mode for drives that
+  move between PCs
+  ([#55](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55)),
+  by [@Pietro00x](https://github.com/Pietro00x) in
+  [#61](https://github.com/hackinglabs-stack/install-os-in-usb/pull/61).
+
 ## [0.4.3] – 2026-12-16
 
 **Beta.** The program erases the drive you point it at. Use it only with drives and

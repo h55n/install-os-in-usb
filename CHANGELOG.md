@@ -24,7 +24,34 @@ Planned work is tracked in the
   Italian translation with the same placeholders, and `--self-test` that every
   package carries the catalog.
 
+### Fixed
+
+- **The form selects the language it already lists when this computer spells it
+  another way.** On a Linux machine set to `it_IT.utf8` (how `locale -a` writes it)
+  or to plain `de_DE`, the language list gained a near-duplicate at the top instead
+  of selecting `it_IT.UTF-8` / `de_DE.UTF-8`. The machine's setting is now written
+  the list's way first: any codeset becomes UTF-8, `@euro` goes, other modifiers
+  stay (`sr_RS@latin` → `sr_RS.UTF-8@latin`). The proposed language is also checked
+  against offline Debian/Ubuntu mode as well as offline Windows
+  ([#57](https://github.com/hackinglabs-stack/install-os-in-usb/issues/57)),
+  by [@Pietro00x](https://github.com/Pietro00x) in
+  [#65](https://github.com/hackinglabs-stack/install-os-in-usb/pull/65).
+- **The wheel on PyPI is built with the pinned setuptools**, like the AppImage, the
+  .deb and the Windows package, with hash-checked build tools and a check that
+  stops the upload if the wheel was built by another version
+  ([#58](https://github.com/hackinglabs-stack/install-os-in-usb/issues/58)),
+  by [@Pietro00x](https://github.com/Pietro00x) in
+  [#62](https://github.com/hackinglabs-stack/install-os-in-usb/pull/62).
+
 ### Documentation
+
+- **Both READMEs now say what VM mode means for the drive on a real PC**: the
+  installer only sees the virtual machine (a virtio network card and a SATA disk),
+  so some devices, the network especially, may need drivers or firmware afterwards;
+  for Debian and Ubuntu the offline mode is the one built for a drive that moves
+  between PCs ([#59](https://github.com/hackinglabs-stack/install-os-in-usb/issues/59)),
+  by [@Pietro00x](https://github.com/Pietro00x) in
+  [#66](https://github.com/hackinglabs-stack/install-os-in-usb/pull/66).
 
 - **Why a drive installed in VM mode can lose its network on another PC.** Both
   architecture documents now say, next to the choice of an AHCI disk, that the

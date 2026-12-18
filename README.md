@@ -359,7 +359,7 @@ Contributions are welcome, from a one-line fix to a whole backend.
 | You know… | Good place to start |
 |---|---|
 | Nothing in particular yet | [Record a demo GIF](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Test on real hardware](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1) — every mode, especially offline Windows |
-| Qt / PySide6 | [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) — the mechanism is in; first steps: [the command-line help](https://github.com/hackinglabs-stack/install-os-in-usb/issues/63) · [the window's dialogs](https://github.com/hackinglabs-stack/install-os-in-usb/issues/64) |
+| Qt / PySide6 | [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) — the mechanism is in; first steps: [the command-line help](https://github.com/hackinglabs-stack/install-os-in-usb/issues/63) · [the window's dialogs](https://github.com/hackinglabs-stack/install-os-in-usb/issues/64) · [the saved log's header](https://github.com/hackinglabs-stack/install-os-in-usb/issues/67) · [the self-test](https://github.com/hackinglabs-stack/install-os-in-usb/issues/68) |
 | Windows internals | Offline Windows mode from a Linux host: applying the image with wimlib is easy, writing the BCD store without `bcdboot` is the open question |
 | Debian / Ubuntu internals | [VM mode tailors the system to the virtual machine](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55) — why the network did not work on a real PC, and what to do about it |
 

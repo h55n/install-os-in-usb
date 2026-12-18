@@ -372,7 +372,7 @@ Le issue sono scritte in inglese, ma puoi commentare e chiedere in italiano.
 | Conosci… | Da dove partire |
 |---|---|
 | Niente di particolare | [Registrare una GIF dimostrativa](https://github.com/hackinglabs-stack/install-os-in-usb/issues/13) · [Provare su hardware reale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/1), in ogni modalità e soprattutto offline Windows |
-| Qt / PySide6 | [Traduzioni con Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18): il meccanismo c'è; primi passi: [l'aiuto della riga di comando](https://github.com/hackinglabs-stack/install-os-in-usb/issues/63) · [le finestre di dialogo](https://github.com/hackinglabs-stack/install-os-in-usb/issues/64) |
+| Qt / PySide6 | [Traduzioni con Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18): il meccanismo c'è; primi passi: [l'aiuto della riga di comando](https://github.com/hackinglabs-stack/install-os-in-usb/issues/63) · [le finestre di dialogo](https://github.com/hackinglabs-stack/install-os-in-usb/issues/64) · [l'intestazione del registro salvato](https://github.com/hackinglabs-stack/install-os-in-usb/issues/67) · [l'autoverifica](https://github.com/hackinglabs-stack/install-os-in-usb/issues/68) |
 | Windows | La modalità offline Windows da Linux: applicare l'immagine con wimlib è facile, scrivere il BCD senza `bcdboot` è la questione aperta |
 | Debian / Ubuntu | [La modalità VM adatta il sistema alla macchina virtuale](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55): perché la rete non funzionava su un PC vero, e che cosa farne |
 

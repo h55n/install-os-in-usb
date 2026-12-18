@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from install_os_in_usb.core import privileges
+from install_os_in_usb.core import i18n, privileges
 
 
 @pytest.fixture
@@ -516,6 +516,50 @@ def test_detail_is_one_line_with_the_first_command(host, inside_appimage, monkey
     host("Linux", {**SUDO, **PKEXEC})
     monkeypatch.setenv("DISPLAY", ":0")
     assert privileges.run_as_admin_detail() == f"servono i privilegi di root: sudo -E {APPIMAGE}"
+
+
+# The advice in English (v0.5, #18).  The Italian above is what users see until
+# the program follows the machine's language; these check the source text,
+# and that a command still stands alone on its last line in either language.
+def test_linux_advice_in_english_keeps_the_commands_on_their_own_lines(
+    host, inside_appimage, monkeypatch
+):
+    i18n.install("en")
+    host("Linux", {**SUDO, **PKEXEC})
+    monkeypatch.setenv("DISPLAY", ":0")
+    hint = privileges.run_as_admin_hint()
+    assert hint == (
+        "Close the program and start the AppImage again as root from a terminal:\n\n"
+        f"sudo -E {APPIMAGE}\n\nor:\n\npkexec env DISPLAY=:0 {APPIMAGE}"
+    )
+    assert privileges.run_as_admin_detail() == f"root privileges are needed: sudo -E {APPIMAGE}"
+
+
+def test_windows_advice_in_english_names_the_english_menu_entries(host, monkeypatch):
+    i18n.install("en")
+    host("Windows")
+    assert '"Run as administrator"' in privileges.run_as_admin_hint()
+    monkeypatch.setattr(privileges.sys, "frozen", True, raising=False)
+    assert '"Run as administrator"' in privileges.run_as_admin_detail()
+    script = r"C:\Users\Mario Rossi\.venv\Scripts\install-os-in-usb"
+    host("Windows", {script: script + ".exe"})
+    monkeypatch.setattr(privileges.sys, "frozen", False, raising=False)
+    started_as(monkeypatch, script)
+    hint = privileges.run_as_admin_hint()
+    assert '"Terminal (Admin)"' in hint
+    assert '"Windows PowerShell (Admin)"' in hint
+    assert hint.splitlines()[-1] == f"& '{script}.exe'"
+
+
+def test_the_privilege_hint_in_english(host, monkeypatch):
+    i18n.install("en")
+    monkeypatch.setattr(privileges, "is_elevated", lambda: False)
+    host("Linux", SUDO)
+    assert privileges.privilege_hint() == "You will be asked for the administrator password."
+    host("Linux")
+    assert privileges.privilege_hint().startswith("Neither pkexec nor sudo was found.")
+    host("Windows")
+    assert "(UAC)" in privileges.privilege_hint()
 
 
 def test_an_explicit_launch_is_used_as_given(host):

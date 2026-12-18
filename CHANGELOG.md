@@ -19,10 +19,12 @@ Planned work is tracked in the
   Linguist catalog shipped inside the package (`resources/translations/it.ts`), read
   without a compile step. The program still speaks Italian to everybody, as before;
   `INSTALL_OS_IN_USB_LANGUAGE=en` shows the messages already moved to English. The
-  first three — the end-of-installation messages — have moved; the rest follow a file
-  at a time, and CONTRIBUTING explains how. Tests make sure every message has its
-  Italian translation with the same placeholders, and `--self-test` that every
-  package carries the catalog.
+  first to move were the end-of-installation messages and the advice on getting
+  administrator or root rights (fifteen messages; on Windows the English names the
+  menu entries as English Windows does, "Run as administrator", "Terminal (Admin)");
+  the rest follow a file at a time, and CONTRIBUTING explains how. Tests make sure
+  every message has its Italian translation with the same placeholders, and
+  `--self-test` that every package carries the catalog.
 
 ### Fixed
 

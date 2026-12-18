@@ -30,6 +30,8 @@ import sys
 from dataclasses import dataclass
 from enum import Enum
 
+from install_os_in_usb.core.i18n import translate
+
 # Environment variables a graphical child process needs after elevation.
 GUI_ENV_VARS = (
     "DISPLAY",
@@ -353,39 +355,53 @@ def _powershell_command(path: str) -> str:
 def run_as_admin_hint(launch: Launch | None = None) -> str:
     """Tell the user how to start *this* build with administrator rights.
 
-    One or more complete Italian sentences, meant to follow a sentence that
-    says why the rights are needed.  Terminal commands stand on lines of their
-    own, so no punctuation around them reads as part of the command.
+    One or more complete sentences, meant to follow a sentence that says why
+    the rights are needed.  Terminal commands stand on lines of their own, so
+    no punctuation around them reads as part of the command.  The Windows
+    menu entries are named as Windows itself names them, so their translation
+    has to follow the words of that language's Windows, not a free rendering.
     """
     launch = launch_method() if launch is None else launch
     if platform.system() == "Windows":
         if launch.kind is LaunchKind.WINDOWS_BUILD:
             # The portable zip has no Start-menu entry, so that comes second.
-            return (
-                "Chiudi il programma e riavvialo con il tasto destro sul programma e "
-                "«Esegui come amministratore», oppure dalla sua voce nel menu Start se "
-                "l'hai installato."
+            return translate(
+                "privileges",
+                "Close the program and start it again by right-clicking it and choosing "
+                "\"Run as administrator\", or from its Start menu entry if you "
+                "installed it.",
             )
         if launch.kind is LaunchKind.COMMAND:
             # Windows 11 lists the Terminal, which opens PowerShell, where
             # Windows 10 lists PowerShell itself.
-            return (
-                "Chiudi il programma, apri PowerShell come amministratore (tasto destro "
-                "sul pulsante Start, poi «Terminale (amministratore)» o «Windows "
-                "PowerShell (amministratore)») e riavvialo da lì con:\n\n"
-                + _powershell_command(launch.path)
-            )
-        return (
-            "Avvia il programma come amministratore (tasto destro, «Esegui come "
-            "amministratore»)."
+            return translate(
+                "privileges",
+                "Close the program, open PowerShell as administrator (right-click the "
+                "Start button, then \"Terminal (Admin)\" or \"Windows "
+                "PowerShell (Admin)\") and start it again from there with:\n\n{command}",
+            ).format(command=_powershell_command(launch.path))
+        return translate(
+            "privileges",
+            "Start the program as administrator (right-click it, "
+            "\"Run as administrator\").",
         )
     commands = restart_commands(launch)
     if not commands:
-        return "Avvia il programma come root (per esempio con sudo)."
-    subject = "riavvia l'AppImage" if launch.kind is LaunchKind.APPIMAGE else "riavvialo"
-    text = f"Chiudi il programma e {subject} come root da un terminale:\n\n{commands[0]}"
+        return translate("privileges", "Start the program as root (for example with sudo).")
+    if launch.kind is LaunchKind.APPIMAGE:
+        text = translate(
+            "privileges",
+            "Close the program and start the AppImage again as root from a terminal:"
+            "\n\n{command}",
+        )
+    else:
+        text = translate(
+            "privileges",
+            "Close the program and start it again as root from a terminal:\n\n{command}",
+        )
+    text = text.format(command=commands[0])
     for alternative in commands[1:]:
-        text += f"\n\noppure:\n\n{alternative}"
+        text += "\n\n" + translate("privileges", "or:") + "\n\n" + alternative
     return text
 
 
@@ -394,20 +410,23 @@ def run_as_admin_detail(launch: Launch | None = None) -> str:
     launch = launch_method() if launch is None else launch
     if platform.system() == "Windows":
         if launch.kind is LaunchKind.WINDOWS_BUILD:
-            return (
-                "riavvia il programma con «Esegui come amministratore» "
-                "(o dal menu Start, se l'hai installato)"
+            return translate(
+                "privileges",
+                "start the program again with \"Run as administrator\" "
+                "(or from the Start menu, if you installed it)",
             )
         if launch.kind is LaunchKind.COMMAND:
-            return (
-                "riavvialo da PowerShell aperto come amministratore: "
-                + _powershell_command(launch.path)
-            )
-        return "avvia il programma come amministratore"
+            return translate(
+                "privileges",
+                "start it again from PowerShell opened as administrator: {command}",
+            ).format(command=_powershell_command(launch.path))
+        return translate("privileges", "start the program as administrator")
     commands = restart_commands(launch)
     if commands:
-        return f"servono i privilegi di root: {commands[0]}"
-    return "servono i privilegi di root"
+        return translate("privileges", "root privileges are needed: {command}").format(
+            command=commands[0]
+        )
+    return translate("privileges", "root privileges are needed")
 
 
 def privilege_hint() -> str:
@@ -415,10 +434,15 @@ def privilege_hint() -> str:
     if is_elevated():
         return ""
     if platform.system() == "Windows":
-        return "Windows chiederà la conferma dell'Account utente (UAC) prima di avviare QEMU."
-    if elevation_tool() is None:
-        return (
-            "Non è stato trovato né pkexec né sudo. Installa il pacchetto "
-            "«policykit-1» oppure avvia il programma come root."
+        return translate(
+            "privileges",
+            "Windows will ask for User Account Control (UAC) confirmation before "
+            "starting QEMU.",
         )
-    return "Verrà chiesta la password di amministratore."
+    if elevation_tool() is None:
+        return translate(
+            "privileges",
+            "Neither pkexec nor sudo was found. Install the \"policykit-1\" "
+            "package or start the program as root.",
+        )
+    return translate("privileges", "You will be asked for the administrator password.")

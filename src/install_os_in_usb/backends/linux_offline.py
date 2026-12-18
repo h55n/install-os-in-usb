@@ -739,6 +739,14 @@ def unsquashfs_percent(created: int, total: int, low: int = 20, high: int = 70) 
 # ----------------------------------------------------------------------
 # Request validation and dependency reporting
 # ----------------------------------------------------------------------
+def validate_locale(locale: str) -> None:
+    """Raise :class:`BackendError` unless ``locale`` is a glibc locale name."""
+    if not _LOCALE_RE.fullmatch(locale):
+        raise BackendError(
+            f"Lingua del sistema non valida: {locale!r}. Deve avere la forma it_IT.UTF-8."
+        )
+
+
 def validate_request(request: InstallRequest) -> None:
     """Raise :class:`BackendError` when the request cannot be carried out."""
     if not request.iso_path:
@@ -758,11 +766,7 @@ def validate_request(request: InstallRequest) -> None:
         )
     if not _HOSTNAME_RE.fullmatch(hostname_of(user)):
         raise BackendError(f"Nome del computer non valido: {hostname_of(user)}")
-    if not _LOCALE_RE.fullmatch(user.locale):
-        raise BackendError(
-            f"Lingua del sistema non valida: {user.locale!r}. Deve avere la forma "
-            "it_IT.UTF-8."
-        )
+    validate_locale(user.locale)
     if not _TIMEZONE_RE.fullmatch(user.timezone) or ".." in user.timezone:
         raise BackendError(f"Fuso orario non valido: {user.timezone}")
     if "\n" in user.password or "\r" in user.password:

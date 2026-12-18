@@ -244,6 +244,22 @@ def test_the_form_starts_from_this_machines_own_settings(qapp, monkeypatch):
         win.close()
 
 
+def test_a_locale_spelt_another_way_selects_the_entry_the_list_has(qapp, monkeypatch):
+    monkeypatch.setattr(gui_app.disks, "list_removable_disks", lambda: [FAKE_DISK])
+    monkeypatch.setattr(gui_app.privileges, "privilege_hint", lambda: "")
+    monkeypatch.setattr(gui_app.hostsettings, "time_zone", lambda: "")
+    monkeypatch.setattr(gui_app.hostsettings.platform, "system", lambda: "Linux")
+    for variable in ("LC_ALL", "LC_MESSAGES"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("LANG", "it_IT.utf8")
+    win = gui_app.MainWindow()
+    try:
+        assert win.locale_combo.currentText() == "it_IT.UTF-8"
+        assert win.locale_combo.count() == len(OFFERED_LOCALES)
+    finally:
+        win.close()
+
+
 def test_a_setting_the_lists_do_not_have_is_added_and_selected(qapp, monkeypatch):
     monkeypatch.setattr(gui_app.disks, "list_removable_disks", lambda: [FAKE_DISK])
     monkeypatch.setattr(gui_app.privileges, "privilege_hint", lambda: "")

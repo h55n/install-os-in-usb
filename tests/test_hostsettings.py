@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from install_os_in_usb.backends import unattend
-from install_os_in_usb.backends.base import OFFERED_TIME_ZONES
+from install_os_in_usb.backends import linux_offline, unattend
+from install_os_in_usb.backends.base import OFFERED_LOCALES, OFFERED_TIME_ZONES
 from install_os_in_usb.core import hostsettings
 
 
@@ -92,15 +92,36 @@ def test_time_zone_reads_the_system_files_elsewhere(monkeypatch):
         ({"LANG": "en_US.UTF-8", "LC_MESSAGES": "de_DE.UTF-8"}, "de_DE.UTF-8"),
         ({"LANG": "en_US.UTF-8", "LC_ALL": "hi_IN.UTF-8"}, "hi_IN.UTF-8"),
         ({"LANG": "ca_ES.UTF-8@valencia"}, "ca_ES.UTF-8@valencia"),
+        # The same locale spelt another way: the form's spelling, so that the
+        # form selects the entry it has instead of adding a near-duplicate.
+        ({"LANG": "it_IT.utf8"}, "it_IT.UTF-8"),
+        ({"LANG": "it_IT.UTF8"}, "it_IT.UTF-8"),
+        ({"LANG": "ca_ES.utf8@valencia"}, "ca_ES.UTF-8@valencia"),
+        # No codeset, or an 8-bit one: the language and the country, in UTF-8.
+        ({"LANG": "de_DE"}, "de_DE.UTF-8"),
+        ({"LANG": "de_DE.ISO-8859-1"}, "de_DE.UTF-8"),
+        ({"LANG": "ja_JP.eucJP"}, "ja_JP.UTF-8"),
+        ({"LANG": "sr_RS@latin"}, "sr_RS.UTF-8@latin"),
+        # @euro only ever chose ISO-8859-15.
+        ({"LANG": "de_DE@euro"}, "de_DE.UTF-8"),
+        ({"LANG": "fr_FR.UTF-8@euro"}, "fr_FR.UTF-8"),
         # Not a language and a country: the form keeps its own default.
         ({"LANG": "C.UTF-8"}, ""),
+        ({"LANG": "C.utf8"}, ""),
         ({"LANG": "POSIX"}, ""),
         ({"LC_ALL": "C", "LANG": "it_IT.UTF-8"}, ""),
         ({}, ""),
+        # Windows' spelling is not a glibc name, so the Linux mode would refuse it.
+        ({"LANG": "zh-Hans-CN"}, ""),
     ],
 )
 def test_posix_locale(environ, expected):
     assert hostsettings.posix_locale(environ) == expected
+
+
+def test_the_forms_own_entries_are_already_in_its_spelling():
+    for locale in OFFERED_LOCALES:
+        assert hostsettings.form_spelling(locale) == locale
 
 
 @pytest.mark.parametrize(
@@ -123,6 +144,15 @@ def test_whatever_is_proposed_is_something_offline_windows_accepts():
         hostsettings.posix_locale({"LANG": "pt_BR.UTF-8"}),
     ):
         unattend.windows_language(value)  # must not raise
+
+
+@pytest.mark.parametrize(
+    "lang", ["pt_BR.UTF-8", "it_IT.utf8", "de_DE", "sr_RS@latin", "ca_ES@valencia"]
+)
+def test_a_posix_machines_language_suits_offline_linux_as_well(lang):
+    locale = hostsettings.posix_locale({"LANG": lang})
+    linux_offline.validate_locale(locale)  # must not raise
+    unattend.windows_language(locale)  # must not raise
 
 
 def test_locale_name_asks_windows_on_windows(monkeypatch):

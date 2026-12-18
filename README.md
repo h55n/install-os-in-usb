@@ -356,7 +356,6 @@ Contributions are welcome, from a one-line fix to a whole backend.
 | Qt / PySide6 | [Translations with Qt Linguist](https://github.com/hackinglabs-stack/install-os-in-usb/issues/18) — the mechanism is in; first steps: [the command-line help](https://github.com/hackinglabs-stack/install-os-in-usb/issues/63) · [the window's dialogs](https://github.com/hackinglabs-stack/install-os-in-usb/issues/64) |
 | Windows internals | Offline Windows mode from a Linux host: applying the image with wimlib is easy, writing the BCD store without `bcdboot` is the open question |
 | Debian / Ubuntu internals | [VM mode tailors the system to the virtual machine](https://github.com/hackinglabs-stack/install-os-in-usb/issues/55) — why the network did not work on a real PC, and what to do about it |
-| Python, a first patch | [Use the form's spelling for this computer's language](https://github.com/hackinglabs-stack/install-os-in-usb/issues/57) — small and self-contained |
 
 Every pull request gets a first answer within two days, and every merged
 contribution is credited — see [How pull requests are handled](https://github.com/hackinglabs-stack/install-os-in-usb/blob/main/CONTRIBUTING.md#how-pull-requests-are-handled).

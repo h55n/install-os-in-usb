@@ -25,6 +25,17 @@ Planned work is tracked in the
   the rest follow a file at a time, and CONTRIBUTING explains how. Tests make sure
   every message has its Italian translation with the same placeholders, and
   `--self-test` that every package carries the catalog.
+- **The self-test speaks through the catalog**
+  ([#68](https://github.com/hackinglabs-stack/install-os-in-usb/issues/68)). The
+  `--self-test` lines, its three failure messages and the "this mode is not
+  available yet" fallback in the backend registry now go through
+  `core.i18n.translate()`, with English source text and the Italian in `it.ts`.
+  With no language asked the output reads as before, except the count of
+  translated messages, which grows from 18 to 28 because the ten moved messages
+  are new entries; `INSTALL_OS_IN_USB_LANGUAGE=en` prints the English. A test
+  covers the messages that run before the catalog is known, where the English
+  source text is what the user sees, by
+  [@h55n](https://github.com/h55n).
 
 ### Fixed
 

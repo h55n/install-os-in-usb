@@ -21,6 +21,8 @@ import importlib
 import os
 import traceback
 
+from install_os_in_usb.core.i18n import translate
+
 # Every module of the package.  Listed by name rather than discovered, so a
 # freezing tool that only follows import statements sees each one, and so a
 # module dropped from a build is reported by name.
@@ -55,7 +57,7 @@ def _say(message: str) -> None:
 def _check_modules() -> None:
     for name in MODULES:
         importlib.import_module(name)
-    _say(f"moduli: {len(MODULES)} caricati")
+    _say(translate("selftest", "modules: {count} loaded").format(count=len(MODULES)))
 
 
 def _check_modes() -> None:
@@ -64,20 +66,38 @@ def _check_modes() -> None:
     for mode in registry.available_modes():
         requirements = registry.check_requirements(mode)
         found = sum(1 for requirement in requirements if requirement.found)
-        _say(f"modalità {mode.value}: {found}/{len(requirements)} requisiti presenti")
+        _say(
+            translate("selftest", "mode {mode}: {found}/{total} requirements present").format(
+                mode=mode.value, found=found, total=len(requirements)
+            )
+        )
 
 
 def _check_translations() -> None:
     from install_os_in_usb.core import i18n
 
     if i18n.DEFAULT_LANGUAGE not in i18n.available_languages():
-        raise RuntimeError(f"manca la traduzione «{i18n.DEFAULT_LANGUAGE}»")
+        raise RuntimeError(
+            translate("selftest", "the «{language}» translation is missing").format(
+                language=i18n.DEFAULT_LANGUAGE
+            )
+        )
     messages = len(i18n.load_catalog(i18n.DEFAULT_LANGUAGE))
     if not messages:
-        raise RuntimeError(f"la traduzione «{i18n.DEFAULT_LANGUAGE}» è vuota")
+        raise RuntimeError(
+            translate("selftest", "the «{language}» translation is empty").format(
+                language=i18n.DEFAULT_LANGUAGE
+            )
+        )
     _say(
-        f"lingua: {i18n.current_language()}; «{i18n.DEFAULT_LANGUAGE}» con "
-        f"{messages} messaggi tradotti"
+        translate(
+            "selftest",
+            "language: {current}; «{default}» with {count} translated messages",
+        ).format(
+            current=i18n.current_language(),
+            default=i18n.DEFAULT_LANGUAGE,
+            count=messages,
+        )
     )
 
 
@@ -92,10 +112,14 @@ def _check_window() -> None:
     application = QApplication.instance() or QApplication(["install-os-in-usb"])
     gui_app.configure_application(application)
     if application.windowIcon().isNull():
-        raise RuntimeError("l'icona del programma non è stata caricata")
+        raise RuntimeError(translate("selftest", "the program icon was not loaded"))
     window = gui_app.MainWindow()
     try:
-        _say(f"finestra: «{window.windowTitle()}», {window.disk_combo.count()} voci disco")
+        _say(
+            translate("selftest", "window: «{title}», {count} disk entries").format(
+                title=window.windowTitle(), count=window.disk_combo.count()
+            )
+        )
     finally:
         window.close()
         window.deleteLater()
@@ -105,7 +129,11 @@ def run_self_test() -> int:
     """Run every check; 0 when all pass, 1 (with the traceback) otherwise."""
     from install_os_in_usb import __version__
 
-    _say(f"install-os-in-usb {__version__}: self-test")
+    _say(
+        translate("selftest", "install-os-in-usb {version}: self-test").format(
+            version=__version__
+        )
+    )
     try:
         _check_modules()
         _check_modes()
@@ -113,7 +141,7 @@ def run_self_test() -> int:
         _check_window()
     except Exception:
         _say(traceback.format_exc().rstrip())
-        _say("self-test FALLITO")
+        _say(translate("selftest", "self-test FAILED"))
         return 1
     _say("OK")
     return 0

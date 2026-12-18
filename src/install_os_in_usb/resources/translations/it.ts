@@ -91,4 +91,50 @@
         <translation>Verrà chiesta la password di amministratore.</translation>
     </message>
 </context>
+<context>
+    <name>registry</name>
+    <message>
+        <source>This mode is not available yet.</source>
+        <translation>Questa modalità non è ancora disponibile.</translation>
+    </message>
+</context>
+<context>
+    <name>selftest</name>
+    <message>
+        <source>modules: {count} loaded</source>
+        <translation>moduli: {count} caricati</translation>
+    </message>
+    <message>
+        <source>mode {mode}: {found}/{total} requirements present</source>
+        <translation>modalità {mode}: {found}/{total} requisiti presenti</translation>
+    </message>
+    <message>
+        <source>the «{language}» translation is missing</source>
+        <translation>manca la traduzione «{language}»</translation>
+    </message>
+    <message>
+        <source>the «{language}» translation is empty</source>
+        <translation>la traduzione «{language}» è vuota</translation>
+    </message>
+    <message>
+        <source>language: {current}; «{default}» with {count} translated messages</source>
+        <translation>lingua: {current}; «{default}» con {count} messaggi tradotti</translation>
+    </message>
+    <message>
+        <source>the program icon was not loaded</source>
+        <translation>l&apos;icona del programma non è stata caricata</translation>
+    </message>
+    <message>
+        <source>window: «{title}», {count} disk entries</source>
+        <translation>finestra: «{title}», {count} voci disco</translation>
+    </message>
+    <message>
+        <source>install-os-in-usb {version}: self-test</source>
+        <translation>install-os-in-usb {version}: self-test</translation>
+    </message>
+    <message>
+        <source>self-test FAILED</source>
+        <translation>self-test FALLITO</translation>
+    </message>
+</context>
 </TS>

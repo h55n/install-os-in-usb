@@ -14,6 +14,7 @@ from collections.abc import Callable
 
 from install_os_in_usb.backends import linux_offline, vm, windows_offline
 from install_os_in_usb.backends.base import BackendError, InstallMode, Requirement
+from install_os_in_usb.core.i18n import translate
 
 # mode -> (backend factory, requirements function).  ``None`` means the engine
 # for that mode has not been written yet.
@@ -54,7 +55,7 @@ def backend_for(mode: InstallMode) -> object:
     engine = _ENGINES.get(mode)
     if engine is None:
         raise BackendError(
-            _NOT_READY.get(mode, "Questa modalità non è ancora disponibile.")
+            _NOT_READY.get(mode) or translate("registry", "This mode is not available yet.")
         )
     factory, _ = engine
     return factory()
